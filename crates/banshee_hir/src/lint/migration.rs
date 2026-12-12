@@ -20,7 +20,7 @@
 mod timeouts;
 mod transaction;
 pub(super) use transaction::TransactionSafety;
-use transaction::in_open_transaction;
+use transaction::statements_with_transaction;
 
 use banshee_syntax::SyntaxKind;
 use banshee_syntax::SyntaxToken;
@@ -224,13 +224,13 @@ impl Rule for IndexConcurrently {
         BuiltinLintPack::Migration
     }
     fn run(&self, root: &banshee_syntax::SyntaxNode, analyzer: &mut Analyzer<'_>) {
-        for node in root.descendants() {
+        for (node, in_transaction) in statements_with_transaction(root) {
             let Some(stmt) = CreateIndexStmt::cast(node.clone()) else {
                 continue;
             };
             // CONCURRENTLY cannot run inside a transaction block, so do not ask
             // for it when the statement is wrapped in one.
-            if stmt.is_concurrent() || in_open_transaction(stmt.syntax(), root) {
+            if stmt.is_concurrent() || in_transaction {
                 continue;
             }
             let mut diag = Diagnostic::warning(
@@ -262,7 +262,7 @@ impl Rule for DropIndexConcurrently {
         BuiltinLintPack::Migration
     }
     fn run(&self, root: &banshee_syntax::SyntaxNode, analyzer: &mut Analyzer<'_>) {
-        for node in root.descendants() {
+        for (node, in_transaction) in statements_with_transaction(root) {
             let Some(stmt) = DropStmt::cast(node.clone()) else {
                 continue;
             };
@@ -284,7 +284,7 @@ impl Rule for DropIndexConcurrently {
                 }
                 continue;
             }
-            if in_open_transaction(node, root) {
+            if in_transaction {
                 continue;
             }
             let mut diag = Diagnostic::warning("DROP INDEX without CONCURRENTLY locks the table")
@@ -1062,14 +1062,14 @@ impl Rule for RobustStatements {
         BuiltinLintPack::Migration
     }
     fn run(&self, root: &banshee_syntax::SyntaxNode, analyzer: &mut Analyzer<'_>) {
-        for node in root.descendants() {
+        for (node, in_transaction) in statements_with_transaction(root) {
             let (range, what) = match node.kind() {
                 SyntaxKind::CREATE_TABLE_STMT => (node.text_range(), "CREATE TABLE"),
                 SyntaxKind::CREATE_INDEX_STMT => (node.text_range(), "CREATE INDEX"),
                 SyntaxKind::DROP_STMT => (node.text_range(), "DROP"),
                 _ => continue,
             };
-            if has_if_clause(node) || in_open_transaction(node, root) {
+            if has_if_clause(node) || in_transaction {
                 continue;
             }
             analyzer.emit(

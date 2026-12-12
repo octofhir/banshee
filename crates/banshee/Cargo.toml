@@ -34,6 +34,11 @@ harness = false
 required-features = ["cli"]
 
 [[bench]]
+name = "lint"
+harness = false
+required-features = ["cli"]
+
+[[bench]]
 name = "complete"
 harness = false
 required-features = ["cli"]

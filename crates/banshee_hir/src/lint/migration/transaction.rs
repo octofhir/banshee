@@ -65,15 +65,21 @@ fn control(node: &SyntaxNode) -> Option<Control> {
     Some(action(key))
 }
 
-pub(super) fn in_open_transaction(stmt: &SyntaxNode, root: &SyntaxNode) -> bool {
-    root.children()
-        .take_while(|n| n.text_range().start() < stmt.text_range().start())
-        .filter_map(control)
-        .fold(false, |open, event| match event {
-            Control::Begin => true,
-            Control::End { chain, .. } => open && chain,
-            _ => open,
-        })
+/// Visit top-level statements with the transaction state *at entry*. Tracking
+/// boundaries in order avoids rescanning the entire prefix for each DDL node.
+pub(super) fn statements_with_transaction(
+    root: &SyntaxNode,
+) -> impl Iterator<Item = (&SyntaxNode, bool)> {
+    let mut open = false;
+    root.children().map(move |node| {
+        let at_entry = open;
+        match control(node) {
+            Some(Control::Begin) => open = true,
+            Some(Control::End { chain, .. }) => open &= chain,
+            _ => {}
+        }
+        (node, at_entry)
+    })
 }
 
 /// Only infer locks for known operations. For example, ADD FOREIGN KEY and

@@ -178,3 +178,43 @@ fn concurrent_index_diagnostics_point_to_the_active_transaction() {
         assert!(finding.fixes.is_empty());
     }
 }
+
+#[test]
+fn index_and_idempotency_rules_track_only_open_transactions() {
+    let pair = "CREATE INDEX idx ON t(id); DROP INDEX idx;";
+    let sql = format!(
+        "{pair} START TRANSACTION; {pair} BEGIN; SAVEPOINT s; ROLLBACK TO s;
+        {pair} COMMIT AND CHAIN; {pair} ABORT AND NO CHAIN; {pair}
+        BEGIN; {pair} ROLLBACK; {pair}"
+    );
+    let parsed = parse(&sql);
+    assert!(parsed.errors().is_empty(), "{sql}: {:?}", parsed.errors());
+    let options = AnalysisOptions::new().with_builtin_lint_packs([BuiltinLintPack::Migration]);
+    let output = analyze_query_with_options(&parsed, &NullSchemaProvider, &options);
+    let starts: Vec<_> = sql.match_indices(pair).map(|(at, _)| at).collect();
+    let drop_at = pair.find("DROP").unwrap();
+    let outside = [starts[0], starts[4], starts[6]];
+    for (code, positions) in [
+        (RuleCode::Mg01, outside.to_vec()),
+        (
+            RuleCode::Mg12,
+            outside.map(|start| start + drop_at).to_vec(),
+        ),
+        (
+            RuleCode::Mg22,
+            outside
+                .into_iter()
+                .flat_map(|start| [start, start + drop_at])
+                .collect(),
+        ),
+    ] {
+        let mut actual = output
+            .diagnostics
+            .iter()
+            .filter(|d| d.code == Some(code))
+            .map(|d| usize::from(d.range.unwrap().start()))
+            .collect::<Vec<_>>();
+        actual.sort_unstable();
+        assert_eq!(actual, positions, "{code:?}");
+    }
+}

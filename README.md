@@ -218,14 +218,14 @@ and `pgformatter`. `style` selects the engine; shared knobs map across both.
 | MG09 | yes     | Prefer `text` to `char(n)`/`varchar(n)` |
 | MG10 | yes     | Prefer `timestamptz` to `timestamp` |
 | MG11 | —       | Prefer `bigint` over a narrower integer for a primary key |
-| MG12 | yes     | `DROP INDEX` without `CONCURRENTLY` locks the table |
+| MG12 | yes     | `DROP INDEX` lock risk or unsupported concurrent drop (fix requires one target and no `CASCADE`) |
 | MG13 | —       | `ADD PRIMARY KEY`/`UNIQUE` builds its index under a lock |
 | MG14 | —       | `ALTER COLUMN … SET NOT NULL` scans the table under a lock |
 | MG15 | —       | Prefer `GENERATED … AS IDENTITY` over `serial` |
 | MG16 | —       | `DROP TABLE` destroys the table and its dependents |
 | MG17 | —       | `ALTER COLUMN … DROP NOT NULL` lets nulls into the column |
 | MG18 | —       | `DROP DATABASE` destroys the whole database |
-| MG19 | —       | `CREATE INDEX CONCURRENTLY` cannot run inside a transaction |
+| MG19 | —       | Concurrent index builds and drops cannot run inside a transaction block |
 | MG20 | —       | Transaction opened but never committed or rolled back |
 | MG21 | —       | `BEGIN`/`START` issued inside an open transaction |
 | MG22 | —       | `CREATE`/`DROP` without `IF [NOT] EXISTS` is not idempotent |
@@ -237,7 +237,7 @@ and `pgformatter`. `style` selects the engine; shared knobs map across both.
 | MG28 | —       | `CREATE DOMAIN` with a constraint validates under a lock |
 | MG29 | —       | `ALTER DOMAIN ADD CONSTRAINT` validates under a lock |
 | MG30 | —       | `DETACH PARTITION` without `CONCURRENTLY` locks the parent |
-| MG31 | —       | Work after DDL may prolong an `ACCESS EXCLUSIVE` lock in an explicit transaction |
+| MG31 | —       | Work after DDL or `LOCK TABLE` may prolong an `ACCESS EXCLUSIVE` lock in an explicit transaction |
 
 Prefixes: `AL` aliasing, `AM` ambiguity, `ST` structure, `SF` safety, `JB`
 JSONB, `CV` convention, `CP` capitalisation, `RF` references, `MG` migration
@@ -388,7 +388,13 @@ cargo run -p banshee --example custom_provider
 just test          # cargo test --all
 just check         # fmt + clippy + test
 just demo-db       # spin up Postgres, introspect, lint a sample (needs Docker)
+cargo bench -p banshee --bench lint
+cargo bench -p banshee --bench complete -- complete_cached_document
 ```
+
+Both benchmarks reuse an existing parse. The migration benchmark varies the
+number of index builds and drops in a single transaction. The completion
+benchmark moves the same query between the start, middle and end of a document.
 
 `just demo-db` brings up a seeded Postgres via `docker-compose.yml`, introspects
 it (writing `.banshee/schema-cache.json`), and runs schema-aware lint plus JSONB
