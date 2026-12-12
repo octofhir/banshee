@@ -196,6 +196,7 @@ pub fn statement_keywords() -> Vec<CompletionItem> {
         ("TRUNCATE", "Remove all rows from a table"),
         ("EXPLAIN", "Show query execution plan"),
         ("BEGIN", "Start a transaction"),
+        ("LOCK TABLE", "Acquire a table lock in a transaction"),
         ("COMMIT", "Commit a transaction"),
         ("ROLLBACK", "Rollback a transaction"),
     ];

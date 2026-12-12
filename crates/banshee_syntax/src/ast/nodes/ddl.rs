@@ -612,7 +612,7 @@ ast_node! {
 // ===========================================================================
 
 ast_node! {
-    /// A transaction-control statement (`BEGIN`, `COMMIT`, `ROLLBACK`, …).
+    /// Transaction control or a transaction-scoped table lock (`BEGIN`, `COMMIT`, `LOCK`, …).
     TransactionStmt => TRANSACTION_STMT
 }
 

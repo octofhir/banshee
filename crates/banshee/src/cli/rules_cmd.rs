@@ -731,10 +731,11 @@ blocking reads and writes.
         fixable: false,
         summary: "Lock-taking migration without statement/lock timeout",
         explanation: "\
-A waiting ALTER TABLE or CREATE INDEX can delay other queries. This rule
-flags the first such statement with no earlier positive lock_timeout or
-statement_timeout setting in the file. Setting the timeout afterwards or
-setting it to zero leaves the wait unbounded by that setting.
+A waiting ALTER TABLE, CREATE INDEX or explicit ACCESS EXCLUSIVE table lock
+can delay other queries. This rule flags the first such statement with no
+earlier positive lock_timeout or statement_timeout setting in the file.
+LOCK NOWAIT skips the wait. Setting a timeout afterwards or setting it to
+zero leaves the wait unbounded by that setting.
 
   bad:  ALTER TABLE t ADD COLUMN c int; SET lock_timeout = '5s';
   good: BEGIN; SET LOCAL lock_timeout = '5s'; ALTER TABLE t ADD COLUMN c int; COMMIT;
@@ -785,9 +786,11 @@ the parent table for the whole operation. Use DETACH PARTITION ... CONCURRENTLY
         summary: "Work may prolong an ACCESS EXCLUSIVE lock",
         explanation: "\
 Postgres can block readers and writers until the transaction releases a
-table lock. MG31 flags queries, writes, COPY, CALL, DO and index builds after
-TRUNCATE, DROP TABLE or selected ALTER TABLE actions (add or drop a column,
-change its type, rename). It checks explicit transactions within one file.
+table lock. MG31 flags queries, writes, COPY, CALL, DO, index builds and
+waiting LOCK commands after TRUNCATE, DROP TABLE or selected ALTER TABLE
+actions (add or drop a column, change its type, rename). It also tracks
+LOCK TABLE with an explicit or default ACCESS EXCLUSIVE mode, including
+NOWAIT on success. It checks explicit transactions within one file.
 Move independent work outside the transaction only if atomicity permits.
 
   bad:  BEGIN; ALTER TABLE t ADD COLUMN c int; SELECT count(*) FROM logs; COMMIT;

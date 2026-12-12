@@ -164,3 +164,22 @@ fn selecting_only_mg27_reports_the_first_statement_after_a_local_timeout_expires
     assert_eq!(findings[0]["fixable"], false);
     Ok(())
 }
+
+#[test]
+fn explicit_nowait_locks_report_hold_time_without_warning_about_a_wait() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let sql = "BEGIN;\nLOCK TABLE users NOWAIT;\nSELECT 1;\nCOMMIT;";
+    std::fs::write(dir.path().join("migration.sql"), sql)?;
+    let output = Command::new(env!("CARGO_BIN_EXE_banshee"))
+        .current_dir(dir.path())
+        .args(["lint", "--breaking", "--format", "json", "migration.sql"])
+        .output()?;
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout)?;
+    let findings = report["diagnostics"].as_array().unwrap();
+    assert_eq!(findings.len(), 1, "{report}");
+    assert_eq!(findings[0]["code"], "MG31");
+    assert_eq!(findings[0]["line"], 3);
+    assert_eq!(findings[0]["related"][0]["message"], "explicit table lock");
+    Ok(())
+}

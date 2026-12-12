@@ -817,11 +817,14 @@ fn skip_unsupported(p: &mut Parser<'_>, msg: String) {
     m.complete(p, SyntaxKind::ERROR);
 }
 
-/// Schema-qualified relation name → TABLE_REF.
-fn relation_name(p: &mut Parser<'_>) {
+/// Qualified relation name ([catalog.]schema.table or just table) → TABLE_REF.
+pub(super) fn relation_name(p: &mut Parser<'_>) {
     let m = p.start();
     expect_ident(p, DDL_RECOVERY);
-    if p.eat(SyntaxKind::DOT) {
+    for _ in 0..2 {
+        if !p.eat(SyntaxKind::DOT) {
+            break;
+        }
         expect_ident(p, DDL_RECOVERY);
     }
     m.complete(p, SyntaxKind::TABLE_REF);

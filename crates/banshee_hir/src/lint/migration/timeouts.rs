@@ -23,10 +23,11 @@ impl Timeouts {
         self.statement.current = self.statement.session;
     }
 
-    pub(super) fn missing_for(&self, node: &SyntaxNode) -> bool {
+    pub(super) fn missing_for(&self, node: &SyntaxNode, explicit_wait: bool) -> bool {
         !self.lock.current
             && !self.statement.current
-            && (node.kind() == K::CREATE_INDEX_STMT
+            && (explicit_wait
+                || node.kind() == K::CREATE_INDEX_STMT
                 || AlterStmt::cast(node.clone()).is_some_and(|stmt| stmt.table().is_some()))
     }
 

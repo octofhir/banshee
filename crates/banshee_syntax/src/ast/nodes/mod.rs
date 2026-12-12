@@ -7,6 +7,7 @@ pub mod ddl;
 pub mod expressions;
 pub mod jsonb;
 pub mod jsonpath;
+mod lock;
 pub mod statements;
 pub mod table_refs;
 
@@ -16,5 +17,6 @@ pub use ddl::*;
 pub use expressions::*;
 pub use jsonb::*;
 pub use jsonpath::*;
+pub use lock::*;
 pub use statements::*;
 pub use table_refs::*;

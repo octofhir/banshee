@@ -75,6 +75,9 @@ pub(super) fn statement(p: &mut Parser<'_>) {
         SyntaxKind::TRUNCATE_KW => {
             ddl::truncate_stmt(p);
         }
+        SyntaxKind::LOCK_KW => {
+            util::lock_stmt(p);
+        }
         SyntaxKind::BEGIN_KW
         | SyntaxKind::START_KW
         | SyntaxKind::COMMIT_KW

@@ -63,8 +63,9 @@ CREATE INDEX CONCURRENTLY users_name_idx ON users(name);
 
 Choose a session timeout before a concurrent index build if needed. Leave
 the build outside the transaction. The rule checks the first uncovered
-`ALTER TABLE` or `CREATE INDEX` in file order. It follows `SET`, `SET LOCAL`,
-`RESET`, explicit transactions and savepoints. Server defaults, dynamically
+`ALTER TABLE`, `CREATE INDEX` or waiting `ACCESS EXCLUSIVE` table lock in
+file order. It follows `SET`, `SET LOCAL`, `RESET`, explicit transactions
+and savepoints. Server defaults, dynamically
 computed values and external transaction wrappers remain unknown.
 [PostgreSQL SET](https://www.postgresql.org/docs/current/sql-set.html)
 
@@ -93,6 +94,23 @@ It infers selected DDL locks from syntax. It cannot see implicit transactions
 created by migration runners, locks taken inside functions, or actual wait times.
 See PostgreSQL's [table lock modes](https://www.postgresql.org/docs/current/explicit-locking.html)
 and [ALTER TABLE lock requirements](https://www.postgresql.org/docs/current/sql-altertable.html).
+
+### Explicit table locks
+
+```sql
+BEGIN;
+LOCK TABLE users NOWAIT;
+SELECT count(*) FROM logs;
+COMMIT;
+```
+
+PostgreSQL defaults to `ACCESS EXCLUSIVE` when `LOCK TABLE` omits its mode.
+In this example, `NOWAIT` prevents a wait to acquire the lock, so MG27 stays
+silent. If the lock succeeds, the transaction holds it during the count.
+MG31 highlights the `SELECT` and links back to `LOCK TABLE`. Choosing a
+different mode such as `EXCLUSIVE` changes which operations can proceed.
+Review the [PostgreSQL LOCK reference](https://www.postgresql.org/docs/current/sql-lock.html)
+before changing the mode.
 
 ## Complete a query without a catalog
 

@@ -103,3 +103,54 @@ fn timeouts_respect_session_overrides_savepoints_and_independent_settings() {
         assert!(timeouts(&sql).is_empty(), "{sql}");
     }
 }
+
+#[test]
+fn explicit_table_locks_distinguish_waiting_from_holding() {
+    let run = |sql: &str| {
+        let parsed = parse(sql);
+        assert!(parsed.errors().is_empty(), "{sql}: {:?}", parsed.errors());
+        let options = AnalysisOptions::new().with_builtin_lint_packs([BuiltinLintPack::Migration]);
+        analyze_query_with_options(&parsed, &NullSchemaProvider, &options)
+            .diagnostics
+            .into_iter()
+            .filter(|d| d.code == Some(RuleCode::Mg31))
+            .collect::<Vec<_>>()
+    };
+    for lock in [
+        "LOCK t",
+        "LOCK TABLE ONLY app.t, logs IN ACCESS EXCLUSIVE MODE",
+        "LOCK t IN ACCESS /* comment */ EXCLUSIVE MODE NOWAIT",
+        "LOCK TABLE t NOWAIT",
+    ] {
+        let sql = format!("BEGIN; {lock}; SELECT 1; COMMIT; SELECT 2;");
+        let findings = run(&sql);
+        assert_eq!(findings.len(), 1, "{sql}");
+        let span =
+            |range: TextRange| sql[usize::from(range.start())..usize::from(range.end())].trim();
+        assert_eq!(span(findings[0].range.unwrap()), "SELECT 1");
+        let related = &findings[0].related[0];
+        assert_eq!(span(related.range.unwrap()), lock);
+        assert_eq!(related.message, "explicit table lock");
+        if lock.ends_with("NOWAIT") {
+            assert!(timeouts(&sql).is_empty(), "{lock}");
+        } else {
+            assert_eq!(timeouts(&sql), [lock]);
+        }
+    }
+    for mode in [
+        "ACCESS SHARE",
+        "ROW SHARE",
+        "ROW EXCLUSIVE",
+        "SHARE UPDATE EXCLUSIVE",
+        "SHARE",
+        "SHARE ROW EXCLUSIVE",
+        "EXCLUSIVE",
+    ] {
+        let sql = format!("BEGIN; LOCK t IN {mode} MODE; SELECT 1; COMMIT;");
+        assert!(run(&sql).is_empty(), "{sql}");
+    }
+    assert!(run("BEGIN; SAVEPOINT s; LOCK t; ROLLBACK TO s; SELECT 1; END;").is_empty());
+    assert!(run("BEGIN; LOCK t; COMMIT AND CHAIN; SELECT 1; END;").is_empty());
+    assert!(run("BEGIN; LOCK t; ROLLBACK; SELECT 1;").is_empty());
+    assert!(timeouts("BEGIN; SET LOCAL lock_timeout = '3s'; LOCK t; END;").is_empty());
+}

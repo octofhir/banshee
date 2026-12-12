@@ -1,7 +1,9 @@
 //! Top-level transaction boundaries shared by the migration rules.
 //! PostgreSQL ignores nested BEGIN and keeps earlier locks on ROLLBACK TO.
 
-use banshee_syntax::ast::{AlterActionKind, AlterStmt, AstNode, CreateIndexStmt, DropStmt};
+use banshee_syntax::ast::{
+    AlterActionKind, AlterStmt, AstNode, CreateIndexStmt, DropStmt, TableLockMode, TransactionStmt,
+};
 use banshee_syntax::{SyntaxKind as K, SyntaxNode};
 use text_size::TextRange;
 
@@ -106,7 +108,7 @@ fn may_prolong_lock(kind: K) -> bool {
 
 #[derive(Clone, Copy, Default)]
 struct Snapshot {
-    first_lock: Option<TextRange>,
+    first_lock: Option<(TextRange, &'static str)>,
     timeouts: Timeouts,
 }
 
@@ -161,7 +163,10 @@ impl Rule for TransactionSafety {
                 state.timeouts.apply(node, open.is_some());
                 continue;
             }
-            if !reported_timeout && state.timeouts.missing_for(node) {
+            let explicit = TransactionStmt::cast(node.clone()).and_then(|stmt| stmt.table_lock());
+            let exclusive = explicit.filter(|lock| lock.mode == TableLockMode::AccessExclusive);
+            let waits_for_lock = exclusive.is_some_and(|lock| !lock.nowait);
+            if !reported_timeout && state.timeouts.missing_for(node, waits_for_lock) {
                 analyzer.emit(
                     Diagnostic::warning(
                         "this statement can wait for a lock with no positive lock_timeout or \
@@ -216,21 +221,26 @@ impl Rule for TransactionSafety {
                         .with_range(range),
                     );
                 }
-                None if state.first_lock.is_none() && takes_access_exclusive(node) => {
-                    state.first_lock = Some(range);
+                None if state.first_lock.is_none() => {
+                    if exclusive.is_some() {
+                        state.first_lock = Some((range, "explicit table lock"));
+                    } else if takes_access_exclusive(node) {
+                        state.first_lock = Some((range, "lock-taking DDL"));
+                    }
                 }
                 None => {
-                    if let Some(origin) = state.first_lock.filter(|_| may_prolong_lock(node.kind()))
-                    {
+                    if let Some((origin, label)) = state.first_lock.filter(|_| {
+                        may_prolong_lock(node.kind()) || explicit.is_some_and(|lock| !lock.nowait)
+                    }) {
                         analyzer.emit(
                             Diagnostic::warning(
-                                "this statement may prolong an ACCESS EXCLUSIVE lock held by earlier \
-                                 DDL, blocking other readers and writers",
+                                "this statement may prolong an ACCESS EXCLUSIVE lock acquired \
+                                 earlier in the transaction, blocking other readers and writers",
                             )
                             .with_code(RuleCode::Mg31)
                             .with_range(range)
                             .with_related(RelatedInfo {
-                                message: "lock-taking DDL".into(),
+                                message: label.into(),
                                 range: Some(origin),
                             })
                             .with_help("Move independent work outside the transaction if atomicity permits."),
