@@ -18,6 +18,9 @@
 //! - Keyword completion based on context
 //! - Context detection for accurate suggestions
 //!
+//! Enable the optional `serde` Cargo feature to serialize [`CompletionResult`],
+//! its context and ranked items. Serialization is disabled by default.
+//!
 //! # Usage
 //!
 //! ```ignore

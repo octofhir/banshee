@@ -159,6 +159,7 @@ dependencies = [
  "banshee_syntax",
  "insta",
  "proptest",
+ "serde",
  "text-size",
 ]
 

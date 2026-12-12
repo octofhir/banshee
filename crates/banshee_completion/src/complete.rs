@@ -390,10 +390,14 @@ fn generate_completions(
                                 .as_ref()
                                 .is_none_or(|p| col.to_lowercase().starts_with(&p.to_lowercase()))
                             {
-                                items.push(CompletionItem::new(
-                                    crate::types::CompletionItemKind::Column,
-                                    &col,
-                                ));
+                                items.push(
+                                    CompletionItem::new(CompletionItemKind::Column, &col)
+                                        .with_data(crate::types::CompletionData::Column {
+                                            table: Some(t.to_string()),
+                                            name: col,
+                                            data_type: None,
+                                        }),
+                                );
                             }
                         }
                     }

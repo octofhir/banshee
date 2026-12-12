@@ -9,7 +9,7 @@ A coding agent can check generated SQL before proposing a migration. Start in a
 workspace without a database configuration or schema cache. Use the CLI for
 one-off reviews and LSP for completions as the query changes. No SQL is
 executed in these examples. Use a build from the current checkout for MG31
-and related locations.
+and JSON completion output.
 
 ## Review a proposed migration
 
@@ -77,11 +77,24 @@ and [ALTER TABLE lock requirements](https://www.postgresql.org/docs/current/sql-
 
 ```sh
 printf '%s\n' 'WITH p AS (SELECT 1 AS city_id, 2 AS patient_id) SELECT p. FROM p;' \
-  | banshee complete --offset 58 -
+  | banshee complete --format json --offset 58 -
 ```
 
 The cursor is immediately after `p.`. Banshee derives the two output columns
-`city_id` and `patient_id` from the common table expression. The CLI takes UTF-8
-byte offsets. For an editor or persistent agent session, send
+`city_id` and `patient_id` from the common table expression. Read one JSON
+object from stdout. The `file` and `offset` refer to the original input, even
+when the templater rewrites placeholders. Offsets count UTF-8 bytes from zero.
+
+- `context.kind` is `column_ref` and `context.table` is `p` here.
+- `items` holds ranked suggestions. For display, use `label`, `kind` and
+  optional `detail`. Use `insert_text` when present and `label` otherwise.
+  For this query, `items[0].data.table` identifies the CTE.
+- `is_incomplete` is true if the limit trimmed the list. Increase `--limit`
+  or use `--limit 0` to request all matches.
+
+An empty `items` array is a successful response. An invalid offset exits
+with code `2` and writes an error to stderr.
+
+For an editor or persistent agent session, send
 `textDocument/completion` to `banshee lsp` using the negotiated LSP position
 encoding. [Session setup](/banshee/guides/editors/)

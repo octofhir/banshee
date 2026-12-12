@@ -472,6 +472,7 @@ pub enum JsonbFieldType {
 /// A completion item returned by the completion engine.
 #[must_use]
 #[derive(Clone, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct CompletionItem {
     /// The kind of completion item.
     pub kind: CompletionItemKind,
@@ -563,6 +564,8 @@ impl CompletionItem {
 /// Kind of a completion item.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum CompletionItemKind {
     Table,
     View,
@@ -580,6 +583,8 @@ pub enum CompletionItemKind {
 /// Application-specific data attached to a completion item.
 #[non_exhaustive]
 #[derive(Clone, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", serde(tag = "kind", rename_all = "snake_case"))]
 pub enum CompletionData {
     /// No additional data.
     None,
@@ -614,6 +619,7 @@ pub enum CompletionData {
 /// Result of a completion request.
 #[must_use]
 #[derive(Clone, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct CompletionResult {
     /// The detected completion context.
     pub context: CompletionContext,
@@ -651,6 +657,8 @@ impl CompletionResult {
 /// The context in which completion was triggered.
 #[non_exhaustive]
 #[derive(Clone, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", serde(tag = "kind", rename_all = "snake_case"))]
 pub enum CompletionContext {
     /// At the start of a statement.
     Statement,

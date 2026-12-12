@@ -86,7 +86,7 @@ enum Command {
     Init(init_cmd::InitArgs),
     /// Explain a lint rule in detail.
     Explain(explain_cmd::ExplainArgs),
-    /// Print completion items at a byte offset (debug helper).
+    /// Suggest completions at a UTF-8 byte offset.
     Complete(complete_cmd::CompleteArgs),
     /// Run the language server over stdio.
     Lsp,

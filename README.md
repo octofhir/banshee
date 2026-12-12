@@ -72,6 +72,7 @@ banshee format [--write|--check] [files…|-]
 banshee lint   [--format human|json|github|sarif] [--statistics] [--breaking] [files…|-]
 banshee fix    [--diff] [--unsafe-fixes] [files…|-]
 banshee parse  [--format tree|json] [files…|-]
+banshee complete --offset BYTE [--limit N] [--format human|json] [file|-]
 banshee rules [--format human|json] [--group <category|prefix>]   # list lint rules
 banshee explain <CODE>        # detailed rule description with examples
 banshee schema refresh|show|clear|where   # manage the .banshee/ schema cache

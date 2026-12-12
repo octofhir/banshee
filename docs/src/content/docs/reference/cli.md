@@ -8,7 +8,7 @@ banshee format [--write|--check] [files…|-]
 banshee lint   [--format human|json|github|sarif] [--statistics] [--breaking] [files…|-]
 banshee fix    [--diff] [--unsafe-fixes] [files…|-]
 banshee parse  [--format tree|json] [files…|-]
-banshee complete --offset BYTE [--limit N] [file|-]
+banshee complete --offset BYTE [--limit N] [--format human|json] [file|-]
 banshee rules  [--format human|json] [--group <category|prefix>]
 banshee explain <CODE>
 banshee init
@@ -38,8 +38,11 @@ Inputs are files, directories (walked for `*.sql`), or stdin (`-`).
 - **`fix`** — apply capitalization fixes. `--unsafe-fixes` includes rewrites
   that can change behavior, and `--diff` previews the selected fixes.
 - **`parse`** — print the concrete syntax tree (`--format tree|json`).
-- **`complete`** — print suggestions at a UTF-8 byte offset. `--limit`
-  overrides the configured maximum and accepts `0` for an unlimited list.
+- **`complete`** — print suggestions for one file or stdin at a UTF-8 byte
+  offset. The cursor must lie on a character boundary, including the end of
+  the input. `--limit` overrides the configured maximum and accepts `0` for
+  an unlimited list. [JSON output](/banshee/guides/offline-review/#complete-a-query-without-a-catalog)
+  includes the context, ranked suggestions and a truncation flag.
 - **`rules`** — list lint rules; `--group` filters by category or prefix.
 - **`explain <CODE>`** — print a rule's rationale and a before/after example.
 - **`init`** — scaffold a `banshee.toml`.

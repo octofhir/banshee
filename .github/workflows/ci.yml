@@ -52,8 +52,9 @@ jobs:
               return {line.split()[0] for line in graph.splitlines() if line.strip()}
 
           completion = dependencies("banshee_completion")
-          if "banshee_hir" in completion:
-              raise SystemExit("Standalone completion should not pull in the linter")
+          unexpected = completion & {"banshee_hir", "serde", "serde_json"}
+          if unexpected:
+              raise SystemExit("Unexpected standalone completion dependencies: " + ", ".join(sorted(unexpected)))
           packages = completion | dependencies(
               "banshee_parser", "banshee_syntax", "banshee_hir", "banshee_format",
           )

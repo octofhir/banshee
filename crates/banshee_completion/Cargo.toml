@@ -9,10 +9,14 @@ description = "Completion engine and schema provider traits for PostgreSQL SQL."
 keywords = ["sql", "postgres", "completion", "lsp"]
 categories = ["development-tools"]
 
+[features]
+serde = ["dep:serde"]
+
 [dependencies]
 banshee_syntax.workspace = true
 banshee_parser.workspace = true
 text-size.workspace = true
+serde = { workspace = true, optional = true }
 
 [dev-dependencies]
 insta.workspace = true

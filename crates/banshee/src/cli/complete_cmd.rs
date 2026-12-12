@@ -1,10 +1,11 @@
-//! `banshee complete` — debug helper that prints completion items at an offset.
+//! `banshee complete` — human and machine-readable completions at a cursor.
 
 use std::path::PathBuf;
 
 use anyhow::{Result, bail};
-use banshee_completion::CompletionRequest;
-use clap::Args;
+use banshee_completion::{CompletionRequest, CompletionResult};
+use clap::{Args, ValueEnum};
+use serde::Serialize;
 use text_size::TextSize;
 
 use super::io::{self, gather_inputs};
@@ -13,7 +14,11 @@ use super::{Cli, exit};
 #[derive(Args, Debug)]
 pub struct CompleteArgs {
     /// File to complete in. Use `-` or omit to read stdin.
-    paths: Vec<PathBuf>,
+    path: Option<PathBuf>,
+
+    /// Output format.
+    #[arg(long, value_enum, default_value_t = CompleteFormat::Human)]
+    format: CompleteFormat,
 
     /// Byte offset of the cursor.
     #[arg(long)]
@@ -24,12 +29,37 @@ pub struct CompleteArgs {
     limit: Option<usize>,
 }
 
+#[derive(ValueEnum, Clone, Copy, Debug)]
+enum CompleteFormat {
+    Human,
+    Json,
+}
+
+#[derive(Serialize)]
+struct Report<'a> {
+    file: &'a str,
+    offset: u32,
+    #[serde(flatten)]
+    result: &'a CompletionResult,
+}
+
 pub fn run(args: &CompleteArgs, cli: &Cli) -> Result<u8> {
-    let config = cli.load_config(&io::discovery_anchor(&args.paths))?;
-    let inputs = gather_inputs(&args.paths)?;
-    let Some(input) = inputs.into_iter().next() else {
-        bail!("no input provided");
+    let paths = args.path.as_slice();
+    if !io::reads_stdin(paths) && args.path.as_ref().is_some_and(|p| p.is_dir()) {
+        bail!("complete expects a single file or stdin");
+    }
+    let config = cli.load_config(&io::discovery_anchor(paths))?;
+    let inputs = gather_inputs(paths)?;
+    let [input] = inputs.as_slice() else {
+        bail!("complete expects a single file or stdin");
     };
+    if !input.text.is_char_boundary(args.offset as usize) {
+        bail!(
+            "offset {} must be a UTF-8 character boundary in 0..={}",
+            args.offset,
+            input.text.len()
+        );
+    }
 
     let provider = super::schema::resolve(&config)?;
 
@@ -49,6 +79,16 @@ pub fn run(args: &CompleteArgs, cli: &Cli) -> Result<u8> {
         request = request.with_schema_provider(p).with_function_provider(p);
     }
     let result = banshee_completion::complete(request);
+
+    if matches!(args.format, CompleteFormat::Json) {
+        let report = Report {
+            file: &input.label,
+            offset: args.offset,
+            result: &result,
+        };
+        println!("{}", serde_json::to_string(&report)?);
+        return Ok(exit::OK);
+    }
 
     if result.items.is_empty() {
         println!("(no completions at offset {})", args.offset);

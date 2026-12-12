@@ -68,6 +68,22 @@ only when the current statement has a single relation. The alias and cursor
 handling described here requires a build from the current checkout.
 [See the tested Rust example](https://github.com/octofhir/banshee/blob/main/crates/banshee_completion/src/complete.rs).
 
+## Serialize completions in an embedded host
+
+With the optional `serde` feature on `banshee_completion`, the host can
+serialize `CompletionResult` directly. The default crate stays independent
+of Serde, the CLI and LSP. This feature is available on the current branch.
+
+```rust
+let result = banshee_completion::complete(request);
+let json = serde_json::to_string(&result)?;
+```
+
+The result contains `context`, `items` and `is_incomplete`, as in
+[`banshee complete --format json`](/banshee/guides/offline-review/#complete-a-query-without-a-catalog).
+The CLI adds `file` and `offset`. Context and item data use a `kind` field
+with snake case values. Consumers should tolerate additional kinds and fields.
+
 ## Stability
 
 Pre-1.0: the public API may change between minor versions. The intended surface
