@@ -44,9 +44,9 @@ jobs:
         run: |
           python3 - <<'PYTHON'
           import subprocess
-          def dependencies(*roots):
+          def dependencies(*roots, edges="normal"):
               graph = subprocess.check_output([
-                  "cargo", "tree", "--locked", "--edges", "normal",
+                  "cargo", "tree", "--locked", "--edges", edges,
                   "--prefix", "none", "--format", "{p}",
                   *(arg for root in roots for arg in ("-p", root)),
               ], text=True)
@@ -56,7 +56,12 @@ jobs:
           unexpected = completion & {"banshee_hir", "serde", "serde_json"}
           if unexpected:
               raise SystemExit("Unexpected standalone completion dependencies: " + ", ".join(sorted(unexpected)))
-          packages = completion | dependencies(
+          # Examples can depend on dev tools. Check the actual host in isolation.
+          host = dependencies("banshee-embedded", edges="normal,build,dev")
+          unexpected = host & {"banshee_config", "banshee_templater", "serde", "serde_json"}
+          if unexpected:
+              raise SystemExit("Unexpected host dependencies: " + ", ".join(sorted(unexpected)))
+          packages = completion | host | dependencies(
               "banshee_parser", "banshee_syntax", "banshee_hir", "banshee_format",
               "banshee_config", "banshee_templater",
           )
@@ -67,6 +72,7 @@ jobs:
           if forbidden:
               raise SystemExit("Unexpected embedded dependencies: " + ", ".join(sorted(forbidden)))
           PYTHON
+          cargo test --locked -p banshee-embedded --example embedded_server
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Test

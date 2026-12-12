@@ -152,6 +152,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "banshee-embedded"
+version = "0.2.10"
+dependencies = [
+ "banshee_completion",
+ "banshee_format",
+ "banshee_hir",
+ "banshee_parser",
+ "banshee_syntax",
+]
+
+[[package]]
 name = "banshee_completion"
 version = "0.2.10"
 dependencies = [

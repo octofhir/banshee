@@ -9,7 +9,7 @@
   <a href="#license"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg" alt="License: MIT OR Apache-2.0"></a>
 </p>
 
-📖 **[Docs](https://octofhir.github.io/banshee/)** · **[Rule reference](https://octofhir.github.io/banshee/rules/)**
+📖 **[Docs](https://octofhir.github.io/banshee/)** · **[Rule reference](https://octofhir.github.io/banshee/rules/)** · **[Embed in Rust](#embed-sql-in-a-rust-server)** · **[Offline review](docs/src/content/docs/guides/offline-review.md)**
 
 banshee builds a **lossless concrete syntax tree** with error recovery, so it keeps
 working on incomplete or invalid SQL — the use case editors actually need. On
@@ -22,17 +22,17 @@ layer; the grammar, JSONB/JSONPath support, and lint rules target Postgres.
 
 ## Why banshee
 
-- **One binary, three jobs.** Format, lint (with autofixes), and an LSP — not a
-  formatter *or* a linter you wire together.
-- **Keeps working on broken SQL.** A lossless, error-recovering CST means
-  editors get diagnostics on half-typed statements, not a hard parse failure.
+- **Embedded Rust libraries.** Run completion, diagnostics and formatting
+  inside a server using an application catalog and custom lint rules.
+- **One binary.** Format, lint, preview fixes, complete queries and start
+  the language server.
+- **Keeps working on broken SQL.** The parser recovers partial statements
+  so editors can show diagnostics as you type.
 - **PostgreSQL regression tests.** Parser tests compare acceptance on a SQL
   corpus. Formatter tests compare PostgreSQL parse trees before and after
   formatting a regression corpus with all three presets.
-- **Postgres-native.** JSONB/JSONPath, plus a squawk-class migration-safety
-  pack (MG01–MG31) that generic SQL tools don't have, with a
-  `lint --breaking` gate for backward-incompatible changes.
-- **Native binary.** The CLI runs without a Python or Perl runtime.
+- **Migration review.** Check locks and destructive changes with MG01–MG31.
+  Use `lint --breaking` in CI to fail only on backward-incompatible changes.
 
 ## Install
 
@@ -138,6 +138,31 @@ The facade exports the CST types, lexer and parser. Add the `banshee_format`,
 `banshee_hir` or `banshee_completion` engine crates when you need their APIs.
 The default `cli` feature supplies the command-line tools; `db` includes it and
 adds live PostgreSQL introspection.
+
+## Embed SQL in a Rust server
+
+Run the [embedded console example](examples/embedded/main.rs) from a checkout.
+
+```sh
+cargo run --locked -p banshee-embedded --example embedded_server
+```
+
+The example places a cursor after `fa` in `p.resource->'name'->0->>'fa'`. It
+uses an in-memory catalog to suggest `family`, reports a built-in alias warning
+and a custom console hint about `LIMIT`, then produces formatting edits. It
+shares the document's parsed tree between all three requests. No SQL executes.
+
+The [example manifest](examples/embedded/Cargo.toml) uses five engine crates.
+CI tests the example in isolation and checks its dependency tree for the CLI,
+LSP, database client, HTTP libraries and async runtimes.
+
+```sh
+cargo test --locked -p banshee-embedded --example embedded_server
+cargo tree --locked -p banshee-embedded --edges normal,build,dev
+```
+
+See the [crate guide](docs/src/content/docs/reference/library.md) for cursor
+conversion, JSONPath completion and linting a batch of migrations.
 
 ## Configuration
 
@@ -394,6 +419,7 @@ Runnable examples:
 cargo run -p banshee --example parse_and_format
 cargo run -p banshee --example completion
 cargo run -p banshee --example custom_provider
+cargo run -p banshee --example server_integration
 ```
 
 ## Development

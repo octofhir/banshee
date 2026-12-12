@@ -1,0 +1,18 @@
+[package]
+name = "banshee-embedded"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+banshee_parser.workspace = true
+banshee_syntax.workspace = true
+banshee_hir.workspace = true
+banshee_completion.workspace = true
+banshee_format.workspace = true
+
+[[example]]
+name = "embedded_server"
+path = "main.rs"
+test = true

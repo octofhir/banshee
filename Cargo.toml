@@ -12,6 +12,7 @@ members = [
     "crates/banshee_schema",
     "crates/banshee_lsp",
     "crates/banshee",
+    "examples/embedded",
 ]
 
 [workspace.package]

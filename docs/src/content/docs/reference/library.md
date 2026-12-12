@@ -3,7 +3,7 @@ title: Library (crates)
 description: Embed banshee's engine — the workspace crates and their stable surface.
 ---
 
-banshee is a workspace of focused crates, all published on crates.io.
+The engine is split into focused crates. Select the ones your host needs.
 
 | Crate | Purpose |
 |-------|---------|
@@ -31,6 +31,24 @@ to handle formatting errors. The helpers that return `String` return the
 original SQL when formatting fails.
 
 ## Embedding the engine
+
+Try the [embedded SQL console](https://github.com/octofhir/banshee/blob/main/examples/embedded/main.rs)
+from a checkout with these commands.
+
+```sh
+cargo run --locked -p banshee-embedded --example embedded_server
+cargo tree --locked -p banshee-embedded --edges normal,build,dev
+```
+
+The example shares a parsed document across JSONB completion, a custom
+`LintRulePack` and formatting edits. A UTF-16 cursor after `fa` maps to the SQL
+byte offset for completion. The host supplies the shape of
+`clinical.patient.resource` and receives `family` as a suggestion. The preview
+rule is an editor hint. The example never executes the query.
+
+The example package is local to the workspace. Its five direct dependencies
+are `banshee_parser`, `banshee_syntax`, `banshee_hir`, `banshee_completion` and
+`banshee_format`. It needs no CLI, language server, database or async runtime.
 
 banshee is built to be driven by other tools without a fork. `banshee_hir`
 exposes a committed extension contract:
