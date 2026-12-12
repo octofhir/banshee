@@ -70,3 +70,21 @@ fn fix_errors_leave_the_batch_untouched() {
         copy_source
     );
 }
+
+#[test]
+fn concurrency_fix_skips_unsupported_index_drops() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("drop.sql");
+    let sql = "DROP INDEX a, b;\nDROP INDEX IF EXISTS a CASCADE;\nBEGIN; DROP INDEX a; COMMIT;\nDROP INDEX IF EXISTS public.\"a,b\" RESTRICT;\n";
+    std::fs::write(&path, sql)?;
+    let result = fix(&dir, &["--unsafe-fixes", "drop.sql"]);
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(
+        std::fs::read_to_string(&path)?,
+        sql.replace(
+            "INDEX IF EXISTS public",
+            "INDEX CONCURRENTLY IF EXISTS public"
+        )
+    );
+    Ok(())
+}

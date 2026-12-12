@@ -231,7 +231,7 @@ pub enum RuleCode {
     Mg10,
     /// Prefer `bigint` over a narrower integer type for a primary key.
     Mg11,
-    /// `DROP INDEX` without `CONCURRENTLY` locks the table.
+    /// `DROP INDEX` lock risk or unsupported concurrent drop.
     Mg12,
     /// `ADD PRIMARY KEY`/`UNIQUE` constraint that builds its index under a lock.
     Mg13,
@@ -245,7 +245,7 @@ pub enum RuleCode {
     Mg17,
     /// `DROP DATABASE` destroys the whole database and everything in it.
     Mg18,
-    /// `CREATE INDEX CONCURRENTLY` inside a transaction block is rejected by Postgres.
+    /// A concurrent index build or drop cannot run in a transaction block.
     Mg19,
     /// A transaction opened (`BEGIN`/`START`) without a matching `COMMIT`/`ROLLBACK`.
     Mg20,

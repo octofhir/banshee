@@ -558,11 +558,12 @@ the start.
     RuleDoc {
         code: "MG12",
         fixable: true,
-        summary: "DROP INDEX without CONCURRENTLY locks the table",
+        summary: "DROP INDEX lock risk or unsupported concurrent drop",
         explanation: "\
-Dropping an index without CONCURRENTLY takes an exclusive lock on the table for
-the duration of the drop. Use DROP INDEX CONCURRENTLY (outside a transaction
-block).
+A regular DROP INDEX takes an ACCESS EXCLUSIVE lock on the table. PostgreSQL
+allows a concurrent drop only outside a transaction, with one index and no
+CASCADE. Check dependencies and partitioning before applying a fix. Offline
+analysis cannot tell whether an index backs a constraint or a partitioned table.
 
   bad:  DROP INDEX idx;
   good: DROP INDEX CONCURRENTLY idx;",
@@ -638,10 +639,11 @@ do.
     RuleDoc {
         code: "MG19",
         fixable: false,
-        summary: "CREATE INDEX CONCURRENTLY cannot run inside a transaction",
+        summary: "Concurrent index builds and drops cannot run inside a transaction block",
         explanation: "\
-CREATE INDEX CONCURRENTLY is rejected by Postgres inside a transaction block.
-Move it out of the BEGIN/COMMIT so the concurrent build can run.
+PostgreSQL rejects CREATE INDEX CONCURRENTLY and DROP INDEX CONCURRENTLY
+inside an explicit transaction block. Run the command outside BEGIN/COMMIT
+and check whether the migration runner wraps it in a transaction.
 
   bad:  BEGIN; CREATE INDEX CONCURRENTLY idx ON t (a); COMMIT;
   good: CREATE INDEX CONCURRENTLY idx ON t (a);",
@@ -787,8 +789,8 @@ the parent table for the whole operation. Use DETACH PARTITION ... CONCURRENTLY
         explanation: "\
 Postgres can block readers and writers until the transaction releases a
 table lock. MG31 flags queries, writes, COPY, CALL, DO, index builds and
-waiting LOCK commands after TRUNCATE, DROP TABLE or selected ALTER TABLE
-actions (add or drop a column, change its type, rename). It also tracks
+waiting LOCK commands after TRUNCATE, DROP TABLE, a regular DROP INDEX or
+selected ALTER TABLE actions (add or drop a column, change its type, rename). It also tracks
 LOCK TABLE with an explicit or default ACCESS EXCLUSIVE mode, including
 NOWAIT on success. It checks explicit transactions within one file.
 Move independent work outside the transaction only if atomicity permits.

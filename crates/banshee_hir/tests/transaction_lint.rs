@@ -154,3 +154,27 @@ fn explicit_table_locks_distinguish_waiting_from_holding() {
     assert!(run("BEGIN; LOCK t; ROLLBACK; SELECT 1;").is_empty());
     assert!(timeouts("BEGIN; SET LOCAL lock_timeout = '3s'; LOCK t; END;").is_empty());
 }
+
+#[test]
+fn concurrent_index_diagnostics_point_to_the_active_transaction() {
+    for command in [
+        "CREATE INDEX CONCURRENTLY idx ON t(id)",
+        "DROP INDEX CONCURRENTLY IF EXISTS idx",
+    ] {
+        let sql = format!("BEGIN; COMMIT AND CHAIN; SAVEPOINT p; ROLLBACK TO p; {command}; END;");
+        let parsed = parse(&sql);
+        assert!(parsed.errors().is_empty(), "{sql}: {:?}", parsed.errors());
+        let options = AnalysisOptions::new().with_builtin_lint_packs([BuiltinLintPack::Migration]);
+        let output = analyze_query_with_options(&parsed, &NullSchemaProvider, &options);
+        let finding = output
+            .diagnostics
+            .iter()
+            .find(|d| d.code == Some(RuleCode::Mg19))
+            .unwrap();
+        let span =
+            |range: TextRange| sql[usize::from(range.start())..usize::from(range.end())].trim();
+        assert_eq!(span(finding.range.unwrap()), command);
+        assert_eq!(span(finding.related[0].range.unwrap()), "COMMIT AND CHAIN");
+        assert!(finding.fixes.is_empty());
+    }
+}

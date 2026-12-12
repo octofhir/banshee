@@ -47,6 +47,23 @@ still get advisory findings. Read the report even when the exit code is zero.
 In both modes `1` means findings blocked the check and `2` means the tool failed.
 [Migration policy](/banshee/guides/backward-compatible-migrations/)
 
+## Review an index drop
+
+```sql
+DROP INDEX IF EXISTS idx_a, idx_b;
+DROP INDEX IF EXISTS idx_c CASCADE;
+```
+
+[MG12](/banshee/rules/mg12/) flags the table lock in each statement without
+offering a concurrent rewrite. PostgreSQL accepts only one index and no
+`CASCADE` for [a concurrent drop](https://www.postgresql.org/docs/current/sql-dropindex.html).
+Before accepting a suggested fix on a single index, check constraints,
+partitioning and any transaction wrapper supplied by your migration runner.
+
+[MG19](/banshee/rules/mg19/) flags `CREATE INDEX CONCURRENTLY` and
+`DROP INDEX CONCURRENTLY` inside an explicit transaction. Its related
+location points to the transaction start, including a chained transaction.
+
 ## Check the wait before a lock
 
 A timeout set after the statement cannot limit its wait. In this example,

@@ -9,7 +9,7 @@
 //! index drop · `MG13` add PK/UNIQUE under lock · `MG14` `SET NOT NULL` ·
 //! `MG15` prefer identity over `serial` · `MG16` drop table ·
 //! `MG17` drop `NOT NULL` · `MG18` drop database · `MG19` concurrent index
-//! build inside a transaction · `MG20` uncommitted transaction · `MG21`
+//! build/drop inside a transaction · `MG20` uncommitted transaction · `MG21`
 //! transaction nesting · `MG22` non-idempotent (`IF [NOT] EXISTS`) statement ·
 //! `MG23` unqualified table name · `MG24` over-long identifier ·
 //! `MG25` concurrent reindex · `MG26` prefer repack over `VACUUM FULL`/`CLUSTER` ·
@@ -266,16 +266,35 @@ impl Rule for DropIndexConcurrently {
             let Some(stmt) = DropStmt::cast(node.clone()) else {
                 continue;
             };
-            if stmt.object_kind() != Some(SyntaxKind::INDEX_KW)
-                || stmt.is_concurrent()
-                || in_open_transaction(stmt.syntax(), root)
-            {
+            if stmt.object_kind() != Some(SyntaxKind::INDEX_KW) {
+                continue;
+            }
+            // PostgreSQL accepts a single target and no CASCADE for a concurrent
+            // drop. Use the parsed list so a comma in a quoted name is harmless.
+            let unsupported = stmt.is_cascade() || stmt.names().count() != 1;
+            if stmt.is_concurrent() {
+                if unsupported {
+                    analyzer.emit(
+                        Diagnostic::warning(
+                            "DROP INDEX CONCURRENTLY requires a single index and disallows CASCADE",
+                        )
+                        .with_code(RuleCode::Mg12)
+                        .with_range(node.text_range()),
+                    );
+                }
+                continue;
+            }
+            if in_open_transaction(node, root) {
                 continue;
             }
             let mut diag = Diagnostic::warning("DROP INDEX without CONCURRENTLY locks the table")
                 .with_code(RuleCode::Mg12)
-                .with_range(stmt.syntax().text_range());
-            if let Some(at) = token_end(stmt.syntax(), SyntaxKind::INDEX_KW) {
+                .with_range(node.text_range());
+            if unsupported {
+                diag = diag.with_help(
+                    "A concurrent drop allows only one index and no CASCADE. Review dependencies before changing the drop.",
+                );
+            } else if let Some(at) = token_end(node, SyntaxKind::INDEX_KW) {
                 diag = diag.with_fix(Fix::new(
                     "Add CONCURRENTLY",
                     vec![TextEdit::replace(TextRange::empty(at), " CONCURRENTLY")],

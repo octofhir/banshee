@@ -545,3 +545,27 @@
 - name: no_chain_after_end
   rule: MG31
   pass: "BEGIN; TRUNCATE t; END AND NO CHAIN; ALTER TABLE t RENAME TO u; SELECT 1;"
+
+- name: concurrent_drop_outside_transaction
+  rule: MG19
+  pass: "BEGIN; COMMIT; DROP INDEX CONCURRENTLY IF EXISTS app.idx;"
+  fail: "BEGIN; COMMIT AND CHAIN; DROP INDEX CONCURRENTLY IF EXISTS app.idx; END;"
+
+- name: concurrent_drop_after_savepoint
+  rule: MG19
+  fail: "BEGIN; SAVEPOINT s; ROLLBACK TO s; DROP INDEX CONCURRENTLY idx; END;"
+
+- name: concurrent_drop_disallows_multiple_targets
+  rule: MG12
+  fail: "DROP INDEX CONCURRENTLY a, b;"
+  pass: 'DROP INDEX CONCURRENTLY "a,b";'
+
+- name: concurrent_drop_disallows_cascade
+  rule: MG12
+  fail: "DROP INDEX CONCURRENTLY IF EXISTS idx CASCADE;"
+  pass: "DROP INDEX CONCURRENTLY IF EXISTS idx RESTRICT;"
+
+- name: index_drop_holds_exclusive_lock
+  rule: MG31
+  fail: "BEGIN; DROP INDEX idx; SELECT 1; END;"
+  pass: "BEGIN; DROP INDEX CONCURRENTLY idx; SELECT 1; END;"

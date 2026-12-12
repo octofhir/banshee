@@ -81,9 +81,9 @@ pub(super) fn in_open_transaction(stmt: &SyntaxNode, root: &SyntaxNode) -> bool 
 fn takes_access_exclusive(node: &SyntaxNode) -> bool {
     match node.kind() {
         K::TRUNCATE_STMT => true,
-        K::DROP_STMT => {
-            DropStmt::cast(node.clone()).is_some_and(|drop| drop.object_kind() == Some(K::TABLE_KW))
-        }
+        K::DROP_STMT => DropStmt::cast(node.clone()).is_some_and(|drop| {
+            matches!(drop.object_kind(), Some(K::TABLE_KW | K::INDEX_KW)) && !drop.is_concurrent()
+        }),
         K::ALTER_STMT => AlterStmt::cast(node.clone()).is_some_and(|alter| {
             alter.table().is_some()
                 && (alter.is_rename()
@@ -95,6 +95,20 @@ fn takes_access_exclusive(node: &SyntaxNode) -> bool {
                     }))
         }),
         _ => false,
+    }
+}
+
+fn concurrent_index_command(node: &SyntaxNode) -> Option<&'static str> {
+    match node.kind() {
+        K::CREATE_INDEX_STMT if CreateIndexStmt::cast(node.clone())?.is_concurrent() => {
+            Some("CREATE INDEX")
+        }
+        K::DROP_STMT => {
+            let drop = DropStmt::cast(node.clone())?;
+            (drop.object_kind() == Some(K::INDEX_KW) && drop.is_concurrent())
+                .then_some("DROP INDEX")
+        }
+        _ => None,
     }
 }
 
@@ -209,26 +223,30 @@ impl Rule for TransactionSafety {
                 Some(Control::Save(name)) => transaction.savepoints.push((name, *state)),
                 Some(Control::RollbackTo(name)) => transaction.restore(&name, false),
                 Some(Control::Release(name)) => transaction.restore(&name, true),
-                None if CreateIndexStmt::cast(node.clone())
-                    .is_some_and(|stmt| stmt.is_concurrent()) =>
-                {
-                    analyzer.emit(
-                        Diagnostic::warning(
-                            "CREATE INDEX CONCURRENTLY cannot run inside a transaction block and \
-                             will be rejected by Postgres",
-                        )
-                        .with_code(RuleCode::Mg19)
-                        .with_range(range),
-                    );
-                }
-                None if state.first_lock.is_none() => {
-                    if exclusive.is_some() {
-                        state.first_lock = Some((range, "explicit table lock"));
-                    } else if takes_access_exclusive(node) {
-                        state.first_lock = Some((range, "lock-taking DDL"));
-                    }
-                }
                 None => {
+                    if let Some((command, (start, _))) = concurrent_index_command(node).zip(open) {
+                        analyzer.emit(
+                            Diagnostic::warning(format!(
+                                "{command} CONCURRENTLY cannot run inside a transaction block and will be rejected by Postgres"
+                            ))
+                            .with_code(RuleCode::Mg19)
+                            .with_range(range)
+                            .with_related(RelatedInfo {
+                                message: "transaction started here".into(),
+                                range: Some(start),
+                            })
+                            .with_help("Run this statement outside the transaction if atomicity permits."),
+                        );
+                        continue;
+                    }
+                    if state.first_lock.is_none() {
+                        if exclusive.is_some() {
+                            state.first_lock = Some((range, "explicit table lock"));
+                        } else if takes_access_exclusive(node) {
+                            state.first_lock = Some((range, "lock-taking DDL"));
+                        }
+                        continue;
+                    }
                     if let Some((origin, label)) = state.first_lock.filter(|_| {
                         may_prolong_lock(node.kind()) || explicit.is_some_and(|lock| !lock.nowait)
                     }) {
