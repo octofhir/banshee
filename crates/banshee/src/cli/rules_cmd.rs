@@ -774,6 +774,20 @@ the parent table for the whole operation. Use DETACH PARTITION ... CONCURRENTLY
   bad:  ALTER TABLE t DETACH PARTITION p;
   good: ALTER TABLE t DETACH PARTITION p CONCURRENTLY;",
     },
+    RuleDoc {
+        code: "MG31",
+        fixable: false,
+        summary: "Work may prolong an ACCESS EXCLUSIVE lock",
+        explanation: "\
+Postgres can block readers and writers until the transaction releases a
+table lock. MG31 flags queries, writes, COPY, CALL, DO and index builds after
+TRUNCATE, DROP TABLE or selected ALTER TABLE actions (add or drop a column,
+change its type, rename). It checks explicit transactions within one file.
+Move independent work outside the transaction only if atomicity permits.
+
+  bad:  BEGIN; ALTER TABLE t ADD COLUMN c int; SELECT count(*) FROM logs; COMMIT;
+  good: BEGIN; ALTER TABLE t ADD COLUMN c int; COMMIT; SELECT count(*) FROM logs;",
+    },
 ];
 
 /// Looks up a rule by code (case-insensitive).

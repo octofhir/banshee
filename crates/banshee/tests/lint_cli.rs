@@ -72,3 +72,33 @@ fn human_diagnostics_point_to_the_right_preview_command() {
         "{text}"
     );
 }
+
+#[test]
+fn lock_warning_is_advisory_in_breaking_mode_and_can_be_excluded() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    std::fs::write(
+        dir.path().join("migration.sql"),
+        "BEGIN; ALTER TABLE t ADD COLUMN x int; SELECT 1; COMMIT;",
+    )?;
+    let run = || -> anyhow::Result<Vec<Value>> {
+        let output = Command::new(env!("CARGO_BIN_EXE_banshee"))
+            .current_dir(dir.path())
+            .args(["lint", "--breaking", "--format", "json", "migration.sql"])
+            .output()?;
+        assert!(output.status.success(), "{output:?}");
+        let report: Value = serde_json::from_slice(&output.stdout)?;
+        Ok(report["diagnostics"].as_array().unwrap().clone())
+    };
+    let findings = run()?;
+    let lock = findings.iter().find(|d| d["code"] == "MG31").unwrap();
+    assert_eq!(lock["severity"], "warning");
+    assert!(lock["help"].is_string());
+    std::fs::write(
+        dir.path().join("banshee.toml"),
+        "[lint]\nexclude = [\"MG31\"]\n",
+    )?;
+    let excluded = run()?;
+    assert!(excluded.iter().all(|d| d["code"] != "MG31"));
+    assert!(excluded.iter().any(|d| d["code"] == "MG27"));
+    Ok(())
+}

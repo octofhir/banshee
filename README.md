@@ -30,7 +30,7 @@ layer; the grammar, JSONB/JSONPath support, and lint rules target Postgres.
   corpus. Formatter tests compare PostgreSQL parse trees before and after
   formatting a regression corpus with all three presets.
 - **Postgres-native.** JSONB/JSONPath, plus a squawk-class migration-safety
-  pack (MG01–MG30) that generic SQL tools don't have, with a
+  pack (MG01–MG31) that generic SQL tools don't have, with a
   `lint --breaking` gate for backward-incompatible changes.
 - **Native binary.** The CLI runs without a Python or Perl runtime.
 
@@ -236,6 +236,7 @@ and `pgformatter`. `style` selects the engine; shared knobs map across both.
 | MG28 | —       | `CREATE DOMAIN` with a constraint validates under a lock |
 | MG29 | —       | `ALTER DOMAIN ADD CONSTRAINT` validates under a lock |
 | MG30 | —       | `DETACH PARTITION` without `CONCURRENTLY` locks the parent |
+| MG31 | —       | Work after DDL may prolong an `ACCESS EXCLUSIVE` lock in an explicit transaction |
 
 Prefixes: `AL` aliasing, `AM` ambiguity, `ST` structure, `SF` safety, `JB`
 JSONB, `CV` convention, `CP` capitalisation, `RF` references, `MG` migration

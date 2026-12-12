@@ -45,6 +45,27 @@ still get advisory findings. Read the report even when the exit code is zero.
 In both modes `1` means findings blocked the check and `2` means the tool failed.
 [Migration policy](/banshee/guides/backward-compatible-migrations/)
 
+## Review work after a lock
+
+```sql
+BEGIN;
+ALTER TABLE users ADD COLUMN photo bytea;
+SELECT count(*) FROM logs;
+COMMIT;
+```
+
+[MG31](/banshee/rules/mg31/) highlights the `SELECT` because the earlier
+`ALTER TABLE` can keep other sessions from reading or writing `users` while the
+count runs. If the count is independent, run it after the commit. Banshee
+leaves that decision to you because splitting transactions can change results.
+
+This check follows explicit transactions within one file. It tracks savepoints
+and resets the lock state at transaction boundaries, including `AND CHAIN`.
+It infers selected DDL locks from syntax. It cannot see implicit transactions
+created by migration runners, locks taken inside functions, or actual wait times.
+See PostgreSQL's [table lock modes](https://www.postgresql.org/docs/current/explicit-locking.html)
+and [ALTER TABLE lock requirements](https://www.postgresql.org/docs/current/sql-altertable.html).
+
 ## Complete a query without a catalog
 
 ```sh
@@ -63,7 +84,7 @@ encoding. [Session setup](/banshee/guides/editors/)
 These are observations from the macOS arm64 releases of
 [Banshee 0.2.10](https://github.com/octofhir/banshee/releases/tag/v0.2.10) and
 [Postgres Language Server 0.28.2](https://github.com/supabase-community/postgres-language-server/releases/tag/0.28.2).
-The new diagnostic fields above require a build from this checkout. The table
+The diagnostic fields above and MG31 require a build from this checkout. The table
 compares rule behavior on individual files under the default lint selections.
 
 | SQL | Banshee | Postgres Language Server |

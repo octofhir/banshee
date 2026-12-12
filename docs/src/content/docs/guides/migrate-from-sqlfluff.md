@@ -23,7 +23,7 @@ dialect abstraction. If your project is Postgres, the move is usually a win.
 ## What you gain
 
 - One binary, no Python environment.
-- A migration-safety pack (`MG01`–`MG16`) sqlfluff doesn't have.
+- A migration-safety pack (`MG01`–`MG31`) sqlfluff doesn't have.
 - Schema-aware reference checks against a live database.
 - An LSP for in-editor diagnostics.
 

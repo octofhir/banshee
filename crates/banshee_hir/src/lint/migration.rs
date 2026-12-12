@@ -14,7 +14,12 @@
 //! `MG23` unqualified table name · `MG24` over-long identifier ·
 //! `MG25` concurrent reindex · `MG26` prefer repack over `VACUUM FULL`/`CLUSTER` ·
 //! `MG27` require a statement/lock timeout · `MG28` domain with constraint ·
-//! `MG29` `ALTER DOMAIN ADD CONSTRAINT` · `MG30` concurrent partition detach.
+//! `MG29` `ALTER DOMAIN ADD CONSTRAINT` · `MG30` concurrent partition detach ·
+//! `MG31` work under an ACCESS EXCLUSIVE lock.
+
+mod transaction;
+pub(super) use transaction::TransactionSafety;
+use transaction::in_open_transaction;
 
 use banshee_syntax::SyntaxKind;
 use banshee_syntax::SyntaxToken;
@@ -1012,147 +1017,6 @@ impl Rule for DropDatabase {
 }
 
 // ===========================================================================
-// MG19 — CREATE INDEX CONCURRENTLY inside a transaction
-// ===========================================================================
-
-/// MG19 — `CREATE INDEX CONCURRENTLY` cannot run inside a transaction block;
-/// Postgres rejects it at runtime. Move it out of the `BEGIN`/`COMMIT`.
-pub(super) struct ConcurrentIndexInTransaction;
-
-impl Rule for ConcurrentIndexInTransaction {
-    fn codes(&self) -> &'static [RuleCode] {
-        &[RuleCode::Mg19]
-    }
-    fn group(&self) -> BuiltinLintPack {
-        BuiltinLintPack::Migration
-    }
-    fn run(&self, root: &banshee_syntax::SyntaxNode, analyzer: &mut Analyzer<'_>) {
-        for node in root.descendants() {
-            let Some(stmt) = CreateIndexStmt::cast(node.clone()) else {
-                continue;
-            };
-            if stmt.is_concurrent() && in_open_transaction(stmt.syntax(), root) {
-                analyzer.emit(
-                    Diagnostic::warning(
-                        "CREATE INDEX CONCURRENTLY cannot run inside a transaction block and will \
-                         be rejected by Postgres",
-                    )
-                    .with_code(RuleCode::Mg19)
-                    .with_range(stmt.syntax().text_range()),
-                );
-            }
-        }
-    }
-}
-
-// ===========================================================================
-// MG20 / MG21 — transaction hygiene
-// ===========================================================================
-
-/// Whether a transaction statement opens or closes a transaction.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum TxnEvent {
-    Open,
-    Close,
-}
-
-/// Top-level transaction statements in source order, classified as open/close.
-fn transaction_events(
-    root: &banshee_syntax::SyntaxNode,
-) -> Vec<(banshee_syntax::SyntaxNode, TxnEvent)> {
-    root.children()
-        .filter(|c| c.kind() == SyntaxKind::TRANSACTION_STMT)
-        .filter_map(|child| {
-            let opener = child
-                .children_with_tokens()
-                .filter_map(|e| e.into_token())
-                .find(|t| t.kind().is_keyword())
-                .map(|t| t.kind());
-            match opener {
-                Some(SyntaxKind::BEGIN_KW | SyntaxKind::START_KW) => {
-                    Some((child.clone(), TxnEvent::Open))
-                }
-                Some(
-                    SyntaxKind::COMMIT_KW
-                    | SyntaxKind::END_KW
-                    | SyntaxKind::ROLLBACK_KW
-                    | SyntaxKind::ABORT_KW,
-                ) => Some((child.clone(), TxnEvent::Close)),
-                _ => None,
-            }
-        })
-        .collect()
-}
-
-/// MG20 — a transaction opened with `BEGIN`/`START` but never matched by a
-/// `COMMIT`/`ROLLBACK` leaves the migration in an open transaction.
-pub(super) struct UncommittedTransaction;
-
-impl Rule for UncommittedTransaction {
-    fn codes(&self) -> &'static [RuleCode] {
-        &[RuleCode::Mg20]
-    }
-    fn group(&self) -> BuiltinLintPack {
-        BuiltinLintPack::Migration
-    }
-    fn run(&self, root: &banshee_syntax::SyntaxNode, analyzer: &mut Analyzer<'_>) {
-        let mut open: Vec<banshee_syntax::SyntaxNode> = Vec::new();
-        for (node, event) in transaction_events(root) {
-            match event {
-                TxnEvent::Open => open.push(node),
-                TxnEvent::Close => {
-                    open.pop();
-                }
-            }
-        }
-        for node in open {
-            analyzer.emit(
-                Diagnostic::warning(
-                    "transaction opened with BEGIN/START is never committed or rolled back",
-                )
-                .with_code(RuleCode::Mg20)
-                .with_range(node.text_range()),
-            );
-        }
-    }
-}
-
-/// MG21 — a `BEGIN`/`START` issued while a transaction is already open. Postgres
-/// ignores the inner `BEGIN` (with a warning) and the matching `COMMIT` ends the
-/// outer transaction early, which is rarely what was intended.
-pub(super) struct TransactionNesting;
-
-impl Rule for TransactionNesting {
-    fn codes(&self) -> &'static [RuleCode] {
-        &[RuleCode::Mg21]
-    }
-    fn group(&self) -> BuiltinLintPack {
-        BuiltinLintPack::Migration
-    }
-    fn run(&self, root: &banshee_syntax::SyntaxNode, analyzer: &mut Analyzer<'_>) {
-        let mut depth = 0i32;
-        for (node, event) in transaction_events(root) {
-            match event {
-                TxnEvent::Open => {
-                    if depth > 0 {
-                        analyzer.emit(
-                            Diagnostic::warning(
-                                "BEGIN/START inside an open transaction nests; Postgres ignores \
-                                 the inner BEGIN and the next COMMIT ends the outer transaction",
-                            )
-                            .with_code(RuleCode::Mg21)
-                            .with_range(node.text_range()),
-                        );
-                    }
-                    depth += 1;
-                }
-                TxnEvent::Close => depth = (depth - 1).max(0),
-            }
-        }
-    }
-}
-
-// ===========================================================================
 // MG22 — non-idempotent statements (prefer IF [NOT] EXISTS)
 // ===========================================================================
 
@@ -1514,43 +1378,4 @@ impl Rule for PartitionDetachConcurrently {
             }
         }
     }
-}
-
-// ===========================================================================
-// Transaction tracking
-// ===========================================================================
-
-/// Whether `stmt` (a top-level statement) sits inside an open transaction
-/// block — i.e. a `BEGIN`/`START TRANSACTION` precedes it without an
-/// intervening `COMMIT`/`ROLLBACK`/`END`. `CONCURRENTLY` is invalid there.
-fn in_open_transaction(
-    stmt: &banshee_syntax::SyntaxNode,
-    root: &banshee_syntax::SyntaxNode,
-) -> bool {
-    let start = stmt.text_range().start();
-    let mut depth = 0i32;
-    for child in root.children() {
-        if child.text_range().start() >= start {
-            break;
-        }
-        if child.kind() != SyntaxKind::TRANSACTION_STMT {
-            continue;
-        }
-        let opener = child
-            .children_with_tokens()
-            .filter_map(|e| e.into_token())
-            .find(|t| t.kind().is_keyword())
-            .map(|t| t.kind());
-        match opener {
-            Some(SyntaxKind::BEGIN_KW | SyntaxKind::START_KW) => depth += 1,
-            Some(
-                SyntaxKind::COMMIT_KW
-                | SyntaxKind::END_KW
-                | SyntaxKind::ROLLBACK_KW
-                | SyntaxKind::ABORT_KW,
-            ) => depth = (depth - 1).max(0),
-            _ => {}
-        }
-    }
-    depth > 0
 }

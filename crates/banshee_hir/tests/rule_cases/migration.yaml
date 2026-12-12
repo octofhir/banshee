@@ -487,3 +487,61 @@
 - name: attach_partition_not_flagged_mg30
   rule: MG30
   pass: "ALTER TABLE t ADD COLUMN c int;"
+
+# MG31 — work after lock-taking DDL, only inside explicit transactions
+- name: select_after_drop_column
+  rule: MG31
+  fail: "BEGIN; ALTER TABLE users DROP COLUMN photo; SELECT 1; COMMIT;"
+  pass: "ALTER TABLE users DROP COLUMN photo; SELECT 1;"
+
+- name: commit_and_rollback_clear_locks
+  rule: MG31
+  pass: "BEGIN; TRUNCATE users; COMMIT; SELECT 1; BEGIN; DROP TABLE logs; ROLLBACK; SELECT 2;"
+
+- name: start_transaction_and_aliases
+  rule: MG31
+  fail: "START TRANSACTION; ALTER TABLE t ADD COLUMN c int; UPDATE t SET c = 1; END;"
+  pass: "START TRANSACTION; ALTER TABLE t ADD COLUMN c int; ABORT; SELECT 1;"
+
+- name: weaker_lock_modes
+  rule: MG31
+  pass: "BEGIN; ALTER TABLE t ADD CONSTRAINT fk FOREIGN KEY (id) REFERENCES u(id); CREATE INDEX idx ON t(id); SELECT 1; COMMIT;"
+
+- name: chain_resets_locks_and_starts_a_new_transaction
+  rule: MG31
+  pass: "BEGIN; TRUNCATE t; COMMIT AND CHAIN; SELECT 1; COMMIT;"
+  fail: "BEGIN; ROLLBACK AND CHAIN; TRUNCATE t; SELECT 1; COMMIT;"
+
+- name: savepoint_retains_only_earlier_locks
+  rule: MG31
+  pass: "BEGIN; SAVEPOINT s; TRUNCATE t; ROLLBACK TO SAVEPOINT s; SELECT 1; COMMIT;"
+  fail: "BEGIN; TRUNCATE t; SAVEPOINT s; ROLLBACK TO s; SELECT 1; COMMIT;"
+
+- name: release_keeps_locks
+  rule: MG31
+  fail: "BEGIN; SAVEPOINT s; DROP TABLE t; RELEASE SAVEPOINT s; SELECT 1; COMMIT;"
+
+- name: rollback_to_does_not_close_transaction
+  rule: MG19
+  fail: "BEGIN; SAVEPOINT s; ROLLBACK TO s; CREATE INDEX CONCURRENTLY idx ON t(id); COMMIT;"
+
+- name: nested_begin_does_not_open_a_second_transaction
+  rule: MG20
+  pass: "BEGIN; BEGIN; COMMIT;"
+
+- name: uncommitted_chain
+  rule: MG20
+  fail: "BEGIN; COMMIT AND CHAIN;"
+
+- name: shadowed_savepoint_names
+  rule: MG31
+  fail: "BEGIN; SAVEPOINT s; TRUNCATE t; SAVEPOINT s; ROLLBACK TO s; SELECT 1; COMMIT;"
+  pass: "BEGIN; SAVEPOINT s; TRUNCATE t; SAVEPOINT s; RELEASE s; ROLLBACK TO s; SELECT 1; COMMIT;"
+
+- name: transaction_words_inside_literals_and_comments_do_not_end_transaction
+  rule: MG31
+  fail: "BEGIN; ALTER TABLE t ALTER COLUMN x TYPE text; /* COMMIT */ SELECT 'ROLLBACK'; END;"
+
+- name: no_chain_after_end
+  rule: MG31
+  pass: "BEGIN; TRUNCATE t; END AND NO CHAIN; ALTER TABLE t RENAME TO u; SELECT 1;"

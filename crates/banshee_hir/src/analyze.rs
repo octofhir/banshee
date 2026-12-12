@@ -269,6 +269,8 @@ pub enum RuleCode {
     Mg29,
     /// `DETACH PARTITION` without `CONCURRENTLY` holds an exclusive lock.
     Mg30,
+    /// Work that may prolong a transaction’s `ACCESS EXCLUSIVE` lock.
+    Mg31,
 }
 
 /// Rule codes for backward-incompatible (breaking) schema changes: operations
@@ -356,6 +358,7 @@ impl RuleCode {
             RuleCode::Mg28 => "MG28",
             RuleCode::Mg29 => "MG29",
             RuleCode::Mg30 => "MG30",
+            RuleCode::Mg31 => "MG31",
         }
     }
 

@@ -39,6 +39,23 @@ jobs:
           if forbidden:
               raise SystemExit("Unexpected parser dependencies: " + ", ".join(forbidden))
           PY
+      - name: Embedded SQL libraries
+        run: |
+          python3 - <<'PYTHON'
+          import subprocess
+          graph = subprocess.check_output([
+              "cargo", "tree", "--locked", "--edges", "normal",
+              "-p", "banshee_parser", "-p", "banshee_syntax", "-p", "banshee_hir",
+              "-p", "banshee_completion", "-p", "banshee_format",
+              "--prefix", "none", "--format", "{p}",
+          ], text=True)
+          packages = {line.split()[0] for line in graph.splitlines() if line.strip()}
+          forbidden = packages & {
+              "banshee", "banshee_lsp", "banshee_schema", "clap", "tokio", "sqlx",
+          }
+          if forbidden:
+              raise SystemExit("Unexpected embedded dependencies: " + ", ".join(sorted(forbidden)))
+          PYTHON
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Test

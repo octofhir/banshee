@@ -120,7 +120,7 @@ safe, it flags it.
 ## Advisory vs blocking
 
 `--breaking` already runs the rest of the [migration-safety
-pack](/banshee/rules/) (`MG01`–`MG24`) — locking hazards, non-idempotent
+pack](/banshee/rules/) (`MG01`–`MG31`) — locking hazards, non-idempotent
 statements, type preferences — and prints those findings; they just don't fail
 the run. To make any of them blocking too, raise its severity to `error` in
 `banshee.toml`:
