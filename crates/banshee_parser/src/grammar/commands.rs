@@ -55,7 +55,17 @@ pub fn cluster_stmt(p: &mut Parser<'_>) {
 pub fn copy_stmt(p: &mut Parser<'_>) {
     let m = p.start();
     p.bump(); // COPY
-    consume_to_semi(p); // table (cols) FROM/TO … | ( query ) TO …
+    // Preserve the table identity in the regular relation form. Query COPY
+    // and legacy forms still have an opaque tail.
+    if p.current().can_be_identifier()
+        && matches!(
+            p.nth(1),
+            SyntaxKind::DOT | SyntaxKind::L_PAREN | SyntaxKind::FROM_KW | SyntaxKind::TO_KW
+        )
+    {
+        super::ddl::relation_name(p);
+    }
+    consume_to_semi(p);
     m.complete(p, SyntaxKind::COPY_STMT);
 }
 

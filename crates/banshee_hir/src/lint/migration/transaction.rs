@@ -8,6 +8,7 @@ use banshee_syntax::{SyntaxKind as K, SyntaxNode};
 use text_size::TextRange;
 
 use super::super::{Rule, is_statement};
+use super::local_tables::LocalTables;
 use super::timeouts::Timeouts;
 use crate::analyze::{Analyzer, BuiltinLintPack, Diagnostic, RelatedInfo, RuleCode};
 
@@ -126,8 +127,9 @@ fn may_prolong_lock(kind: K) -> bool {
         )
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 struct Snapshot {
+    tables: LocalTables,
     first_lock: Option<(TextRange, &'static str)>,
     timeouts: Timeouts,
 }
@@ -146,20 +148,23 @@ impl Transaction {
             if release {
                 self.savepoints.truncate(i);
             } else {
-                self.current = self.savepoints[i].1;
+                self.current = self.savepoints[i].1.clone();
                 self.savepoints.truncate(i + 1);
             }
         }
     }
 }
 
-/// Check transaction boundaries, timeout settings and work under an exclusive
-/// lock in statement order. Only explicit transactions are observable.
+/// Apply table, timeout and lock rules in statement order. Rollback restores
+/// all three together. Only explicit transactions are observable.
 pub(in crate::lint) struct TransactionSafety;
 
 impl Rule for TransactionSafety {
     fn codes(&self) -> &'static [RuleCode] {
         &[
+            RuleCode::Mg04,
+            RuleCode::Mg05,
+            RuleCode::Mg16,
             RuleCode::Mg19,
             RuleCode::Mg20,
             RuleCode::Mg21,
@@ -179,6 +184,7 @@ impl Rule for TransactionSafety {
         for node in root.children() {
             let range = node.text_range();
             let state = &mut transaction.current;
+            state.tables.observe(node, open.is_some(), analyzer);
             if matches!(node.kind(), K::SET_STMT | K::RESET_STMT) {
                 state.timeouts.apply(node, open.is_some());
                 continue;
@@ -210,27 +216,30 @@ impl Rule for TransactionSafety {
                             .with_range(range),
                         );
                     } else {
-                        open = Some((range, state.timeouts));
+                        open = Some((range, state.clone()));
                     }
                 }
                 Some(Control::End { chain, rollback }) => {
                     if let Some((_, initial)) = open.take() {
                         if rollback {
-                            state.timeouts = initial;
+                            *state = initial;
                         } else {
                             state.timeouts.commit();
+                            state.tables.commit();
                         }
                         state.first_lock = None;
                         transaction.savepoints.clear();
-                        open = chain.then_some((range, state.timeouts));
+                        open = chain.then(|| (range, state.clone()));
                     }
                 }
                 _ if open.is_none() => continue,
-                Some(Control::Save(name)) => transaction.savepoints.push((name, *state)),
+                Some(Control::Save(name)) => transaction.savepoints.push((name, state.clone())),
                 Some(Control::RollbackTo(name)) => transaction.restore(&name, false),
                 Some(Control::Release(name)) => transaction.restore(&name, true),
                 None => {
-                    if let Some((command, (start, _))) = concurrent_index_command(node).zip(open) {
+                    if let Some((command, (start, _))) =
+                        concurrent_index_command(node).zip(open.as_ref())
+                    {
                         analyzer.emit(
                             Diagnostic::warning(format!(
                                 "{command} CONCURRENTLY cannot run inside a transaction block and will be rejected by Postgres"
@@ -239,7 +248,7 @@ impl Rule for TransactionSafety {
                             .with_range(range)
                             .with_related(RelatedInfo {
                                 message: "transaction started here".into(),
-                                range: Some(start),
+                                range: Some(*start),
                             })
                             .with_help("Run this statement outside the transaction if atomicity permits."),
                         );

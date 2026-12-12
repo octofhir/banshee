@@ -466,7 +466,8 @@ backfill in batches, then set the default for new rows.
         explanation: "\
 A NOT NULL column added without a default has no value for existing rows, so the
 statement errors on any table that already has data. Provide a DEFAULT, or add
-the column nullable and set NOT NULL after backfilling.
+the column nullable and set NOT NULL after backfilling. A new table may
+already have rows after an INSERT, COPY FROM, MERGE or CREATE TABLE AS.
 
   bad:  ALTER TABLE t ADD COLUMN c int NOT NULL;
   good: ALTER TABLE t ADD COLUMN c int NOT NULL DEFAULT 0;",
@@ -477,8 +478,9 @@ the column nullable and set NOT NULL after backfilling.
         summary: "DROP COLUMN destroys data and breaks dependents",
         explanation: "\
 Dropping a column permanently deletes its data and breaks views, indexes, and
-client code that still reference it. Stage the removal: stop using the column,
-deploy, then drop it once nothing depends on it.
+client code that still reference it. Stop using the column, deploy, then
+drop it once nothing depends on it. A matching table created earlier in
+the same file is exempt unless creation was conditional.
 
   bad:  ALTER TABLE t DROP COLUMN c;",
     },
@@ -608,9 +610,9 @@ with awkward ownership and grants. Prefer a standard identity column.
         fixable: false,
         summary: "DROP TABLE destroys the table and its dependents",
         explanation: "\
-DROP TABLE permanently deletes the table and cascades to views, foreign keys,
-and policies that depend on it. Stage the removal behind a deploy that stops
-using the table first.
+DROP TABLE deletes the table and may require removing dependent objects.
+Stop using the table before dropping it. Only targets created unconditionally
+earlier in the same file qualify for the new-table exemption.
 
   bad:  DROP TABLE t;",
     },

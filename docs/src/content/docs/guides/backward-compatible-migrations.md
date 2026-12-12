@@ -95,14 +95,16 @@ Catch breaking migrations before they are committed:
       files: ^migrations/.*\.sql$
 ```
 
-## What the gate does *not* flag
+## How the gate uses migration history
 
-The gate is context-aware to avoid false alarms on changes that are not actually
-breaking:
-
-- A table created in the **same migration file** has no deployed clients or rows
-  yet, so adding a `NOT NULL` column to it, or dropping it/its columns, is not
-  flagged (handy for temp scaffolding).
+- MG05 and MG16 exempt a table created **earlier in the same file**.
+  Schema-qualified names must match, including the case of quoted names.
+  A later `CREATE TABLE` or a conditional `CREATE TABLE IF NOT EXISTS`
+  cannot show that the target is new. Rollback restores the previous state,
+  including at savepoints.
+- MG04 also checks whether that new table may already contain rows.
+  `CREATE TABLE AS`, `INSERT`, a `MERGE` with an insert clause and standard
+  `COPY table FROM` can populate it. A write can affect zero rows in practice.
 - An `ADD COLUMN NOT NULL` that is `GENERATED` (identity or computed) supplies
   its own value for every row, so it is safe.
 - `RENAME CONSTRAINT` is not flagged — constraint names are not referenced by
@@ -114,8 +116,19 @@ breaking:
   varchar(50)`) still fail, and a column whose type is unknown or changed more
   than once is treated conservatively (flagged).
 
-These never hide a real breaking change: when banshee cannot prove a change is
-safe, it flags it.
+For example, the check below reports both the drop of an existing table
+and the required column added after an insert.
+
+```sql
+DROP TABLE app.records;
+CREATE TABLE app.records (id bigint);
+INSERT INTO app.records VALUES (1);
+ALTER TABLE app.records ADD COLUMN flag boolean NOT NULL;
+```
+
+Offline checks cannot observe actual rows, trigger effects, dynamic SQL or
+the migration runner's transaction settings. Qualify relation names in
+scripts that change `search_path` and review generated SQL before applying it.
 
 ## Advisory vs blocking
 

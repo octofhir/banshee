@@ -569,3 +569,84 @@
   rule: MG31
   fail: "BEGIN; DROP INDEX idx; SELECT 1; END;"
   pass: "BEGIN; DROP INDEX CONCURRENTLY idx; SELECT 1; END;"
+
+# Earlier, unconditional CREATE of the same relation is required for exemptions.
+- name: drop_before_recreate_remains_breaking
+  rule: MG16
+  fail: "DROP TABLE app.records; CREATE TABLE app.records (id int);"
+  pass: "CREATE TABLE app.records (id int); DROP TABLE app.records;"
+
+- name: mixed_schema_drop_list_remains_breaking
+  rule: MG16
+  fail: "CREATE TABLE staging.records (id int); DROP TABLE staging.records, app.records;"
+  pass: "CREATE TABLE staging.records (id int); CREATE TABLE app.records (id int); DROP TABLE staging.records, app.records;"
+
+- name: case_sensitive_quoted_relations
+  rule: MG05
+  fail: 'CREATE TABLE "Tenant".records (id int); ALTER TABLE "tenant".records DROP COLUMN id;'
+  pass: 'CREATE TABLE tenant."records" (id int); ALTER TABLE "tenant".records DROP COLUMN id;'
+
+- name: guarded_creation_does_not_guarantee_a_new_table
+  rule: MG05
+  fail: "CREATE TABLE IF NOT EXISTS app.records (id int); ALTER TABLE app.records DROP COLUMN id;"
+
+- name: savepoint_restores_table_creation_history
+  rule: MG16
+  fail: "BEGIN; SAVEPOINT sp; CREATE TABLE t (id int); ROLLBACK TO sp; DROP TABLE t; END;"
+  pass: "BEGIN; CREATE TABLE t (id int); SAVEPOINT sp; DROP TABLE t; ROLLBACK TO sp; DROP TABLE t; END;"
+
+- name: rollback_and_commit_have_distinct_table_lifetimes
+  rule: MG16
+  fail: "BEGIN; CREATE TABLE t (id int); ROLLBACK; DROP TABLE t;"
+  pass: "BEGIN; CREATE TABLE t (id int); COMMIT; DROP TABLE t;"
+
+- name: populated_table_is_not_known_empty
+  rule: MG04
+  fail: "CREATE TABLE t (id int); INSERT INTO t VALUES (1); ALTER TABLE t ADD COLUMN x int NOT NULL;"
+  pass: "CREATE TABLE t (id int); INSERT INTO other VALUES (1); ALTER TABLE t ADD COLUMN x int NOT NULL;"
+
+- name: table_as_select_can_have_rows
+  rule: MG04
+  fail: "CREATE TABLE t AS SELECT 1 AS id; ALTER TABLE t ADD COLUMN x int NOT NULL;"
+
+- name: alter_table_requires_matching_schema
+  rule: MG04
+  fail: "CREATE TABLE staging.t (id int); ALTER TABLE app.t ADD COLUMN x int NOT NULL;"
+  pass: "CREATE TABLE staging.t (id int); ALTER TABLE staging.t ADD COLUMN x int NOT NULL;"
+
+- name: rolled_back_insert_restores_empty_table
+  rule: MG04
+  pass: "BEGIN; CREATE TABLE t (id int); SAVEPOINT sp; INSERT INTO t VALUES (1); ROLLBACK TO sp; ALTER TABLE t ADD COLUMN x int NOT NULL; END;"
+  fail: "BEGIN; CREATE TABLE t (id int); SAVEPOINT sp; INSERT INTO t VALUES (1); RELEASE sp; ALTER TABLE t ADD COLUMN x int NOT NULL; END;"
+
+- name: copy_from_populates_only_its_target
+  rule: MG04
+  fail: "CREATE TABLE app.t (id int); COPY app.t (id) FROM STDIN; ALTER TABLE app.t ADD COLUMN x int NOT NULL;"
+  pass: "CREATE TABLE app.t (id int); COPY app.t TO STDOUT; COPY other.t FROM STDIN; ALTER TABLE app.t ADD COLUMN x int NOT NULL;"
+
+- name: copy_query_exports_do_not_insert
+  rule: MG04
+  pass: "CREATE TABLE t (id int); COPY (SELECT * FROM t) TO STDOUT; ALTER TABLE t ADD COLUMN x int NOT NULL;"
+
+- name: changed_search_path_invalidates_unqualified_names
+  rule: MG16
+  fail: "CREATE TABLE t (id int); SET search_path TO other; DROP TABLE t;"
+  pass: "CREATE TABLE app.t (id int); SET search_path TO other; DROP TABLE app.t;"
+
+- name: local_search_path_ends_on_commit
+  rule: MG16
+  fail: "BEGIN; SET LOCAL search_path TO staging; CREATE TABLE t (id int); COMMIT; DROP TABLE t;"
+  pass: "BEGIN; SET LOCAL search_path TO staging; CREATE TABLE t (id int); DROP TABLE t; COMMIT;"
+
+- name: temp_table_with_on_commit_drop_can_shadow_existing_table
+  rule: MG16
+  fail: "BEGIN; CREATE TEMP TABLE t (id int) ON COMMIT DROP; COMMIT; DROP TABLE t;"
+  pass: "BEGIN; CREATE TEMP TABLE t (id int) ON COMMIT DROP; DROP TABLE t; COMMIT;"
+
+- name: data_modifying_cte_can_populate_a_table
+  rule: MG04
+  fail: "CREATE TABLE t (id int); WITH wrote AS (INSERT INTO t VALUES (1) RETURNING id) SELECT * FROM wrote; ALTER TABLE t ADD COLUMN x int NOT NULL;"
+
+- name: merge_can_populate_a_table
+  rule: MG04
+  fail: "CREATE TABLE t (id int); MERGE INTO t d USING src ON d.id = src.id WHEN NOT MATCHED THEN INSERT VALUES (src.id); ALTER TABLE t ADD COLUMN x int NOT NULL;"

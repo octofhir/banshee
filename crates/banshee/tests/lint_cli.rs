@@ -212,3 +212,38 @@ fn machine_reports_agree_on_cr_crlf_and_unicode_columns() -> anyhow::Result<()> 
     }
     Ok(())
 }
+
+#[test]
+fn breaking_gate_keeps_early_and_cross_schema_drops_visible() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let sql = "DROP TABLE app.records;
+CREATE TABLE app.records (id bigint);
+CREATE TABLE staging.items (id bigint);
+ALTER TABLE app.items DROP COLUMN id;
+INSERT INTO app.records VALUES (1);
+ALTER TABLE app.records ADD COLUMN flag boolean NOT NULL;";
+    std::fs::write(dir.path().join("migration.sql"), sql)?;
+    let output = Command::new(env!("CARGO_BIN_EXE_banshee"))
+        .current_dir(dir.path())
+        .args([
+            "--offline",
+            "lint",
+            "--breaking",
+            "--format",
+            "json",
+            "migration.sql",
+        ])
+        .output()?;
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout)?;
+    let findings = report["diagnostics"].as_array().unwrap();
+    for (line, code) in [(1, "MG16"), (4, "MG05"), (6, "MG04")] {
+        assert!(
+            findings
+                .iter()
+                .any(|d| d["line"] == line && d["code"] == code && d["severity"] == "error"),
+            "{report}"
+        );
+    }
+    Ok(())
+}

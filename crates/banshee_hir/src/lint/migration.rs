@@ -1,5 +1,5 @@
-//! Migration-safety rules (Migration pack): squawk-class checks for DDL that
-//! locks tables, destroys data, or picks a type that will need migrating later.
+//! Migration-safety rules for DDL that locks tables, destroys data, or picks
+//! a type that will need migrating later.
 //!
 //! Codes: `MG01` concurrent index · `MG02` constraint `NOT VALID` ·
 //! `MG03` volatile column default · `MG04` `NOT NULL` without default ·
@@ -17,6 +17,7 @@
 //! `MG29` `ALTER DOMAIN ADD CONSTRAINT` · `MG30` concurrent partition detach ·
 //! `MG31` work under an ACCESS EXCLUSIVE lock.
 
+mod local_tables;
 mod timeouts;
 mod transaction;
 pub(super) use transaction::TransactionSafety;
@@ -62,20 +63,6 @@ fn base_type(ty: &TypeName) -> String {
         .unwrap_or("")
         .trim()
         .to_string()
-}
-
-/// Bare names (lowercased) of every table `CREATE TABLE`d in this source.
-///
-/// A migration is linted one file at a time, so a table created here has no
-/// deployed clients or existing rows yet — operations on it in the same file
-/// (add a `NOT NULL` column, drop it) are not backward-incompatible. The
-/// breaking rules use this to suppress those false positives.
-fn tables_created_in_file(root: &banshee_syntax::SyntaxNode) -> std::collections::HashSet<String> {
-    root.descendants()
-        .filter_map(|n| CreateTableStmt::cast(n.clone()))
-        .filter_map(|ct| ct.name().and_then(|name| name.name()))
-        .map(|tok| tok.text().to_ascii_lowercase())
-        .collect()
 }
 
 /// The bare, lowercased table name an `ALTER TABLE` action targets.
@@ -355,7 +342,7 @@ impl Rule for ConstraintNotValid {
 }
 
 // ===========================================================================
-// MG03 / MG04 — ADD COLUMN hazards
+// MG03 — ADD COLUMN with a volatile default
 // ===========================================================================
 
 const VOLATILE_DEFAULT_FUNCS: &[&str] = &[
@@ -415,47 +402,6 @@ impl Rule for AddColumnVolatileDefault {
     }
 }
 
-/// MG04 — `ADD COLUMN … NOT NULL` without a `DEFAULT` fails immediately on a
-/// table that already has rows.
-pub(super) struct AddColumnNotNullNoDefault;
-
-impl Rule for AddColumnNotNullNoDefault {
-    fn codes(&self) -> &'static [RuleCode] {
-        &[RuleCode::Mg04]
-    }
-    fn group(&self) -> BuiltinLintPack {
-        BuiltinLintPack::Migration
-    }
-    fn run(&self, root: &banshee_syntax::SyntaxNode, analyzer: &mut Analyzer<'_>) {
-        let created = tables_created_in_file(root);
-        for action in added_columns(root) {
-            let Some(col) = action.added_column() else {
-                continue;
-            };
-            if !col.is_not_null() || col.default_expr().is_some() {
-                continue;
-            }
-            // A GENERATED column (identity or computed) supplies its own value
-            // for every row, so NOT NULL does not fail on existing data.
-            if has_token_kind(col.syntax(), SyntaxKind::GENERATED_KW) {
-                continue;
-            }
-            // A table created in this same migration has no rows yet.
-            if altered_table_name(&action).is_some_and(|t| created.contains(&t)) {
-                continue;
-            }
-            analyzer.emit(
-                Diagnostic::warning(
-                    "ADD COLUMN NOT NULL without a DEFAULT fails on a table that already \
-                     has rows",
-                )
-                .with_code(RuleCode::Mg04)
-                .with_range(action.syntax().text_range()),
-            );
-        }
-    }
-}
-
 /// `ALTER TABLE` actions that add a column.
 fn added_columns(root: &banshee_syntax::SyntaxNode) -> impl Iterator<Item = AlterTableAction> + '_ {
     root.descendants().filter_map(|n| {
@@ -465,43 +411,8 @@ fn added_columns(root: &banshee_syntax::SyntaxNode) -> impl Iterator<Item = Alte
 }
 
 // ===========================================================================
-// MG05 / MG06 / MG07 — destructive ALTER TABLE actions
+// MG06 / MG07 — destructive ALTER TABLE actions
 // ===========================================================================
-
-/// MG05 — `DROP COLUMN` permanently destroys the column's data and breaks any
-/// view, index, or application code that depends on it.
-pub(super) struct DropColumn;
-
-impl Rule for DropColumn {
-    fn codes(&self) -> &'static [RuleCode] {
-        &[RuleCode::Mg05]
-    }
-    fn group(&self) -> BuiltinLintPack {
-        BuiltinLintPack::Migration
-    }
-    fn run(&self, root: &banshee_syntax::SyntaxNode, analyzer: &mut Analyzer<'_>) {
-        let created = tables_created_in_file(root);
-        for node in root.descendants() {
-            let Some(action) = AlterTableAction::cast(node.clone()) else {
-                continue;
-            };
-            if action.kind() != AlterActionKind::DropColumn {
-                continue;
-            }
-            // Dropping from a table created in this same migration is harmless.
-            if altered_table_name(&action).is_some_and(|t| created.contains(&t)) {
-                continue;
-            }
-            analyzer.emit(
-                Diagnostic::warning(
-                    "DROP COLUMN destroys the column's data and breaks dependent objects",
-                )
-                .with_code(RuleCode::Mg05)
-                .with_range(action.syntax().text_range()),
-            );
-        }
-    }
-}
 
 /// MG06 — `ALTER COLUMN … TYPE` rewrites the table under an exclusive lock and
 /// can fail or lose data on an incompatible conversion. A provable safe widening
@@ -909,49 +820,6 @@ impl Rule for PreferIdentity {
                     .with_range(ty.syntax().text_range()),
                 );
             }
-        }
-    }
-}
-
-// ===========================================================================
-// MG16 — DROP TABLE
-// ===========================================================================
-
-/// MG16 — `DROP TABLE` permanently destroys the table and cascades to views,
-/// foreign keys, and policies that depend on it.
-pub(super) struct DropTable;
-
-impl Rule for DropTable {
-    fn codes(&self) -> &'static [RuleCode] {
-        &[RuleCode::Mg16]
-    }
-    fn group(&self) -> BuiltinLintPack {
-        BuiltinLintPack::Migration
-    }
-    fn run(&self, root: &banshee_syntax::SyntaxNode, analyzer: &mut Analyzer<'_>) {
-        let created = tables_created_in_file(root);
-        for node in root.descendants() {
-            let Some(stmt) = DropStmt::cast(node.clone()) else {
-                continue;
-            };
-            if stmt.object_kind() != Some(SyntaxKind::TABLE_KW) {
-                continue;
-            }
-            // Dropping a table created in this same migration (e.g. temp
-            // scaffolding) destroys nothing a deployed client depends on.
-            let dropped: Vec<String> = stmt
-                .names()
-                .filter_map(|n| n.name())
-                .map(|t| t.text().to_ascii_lowercase())
-                .collect();
-            if !dropped.is_empty() && dropped.iter().all(|t| created.contains(t)) {
-                continue;
-            }
-            analyzer.emit(
-                Diagnostic::warning("DROP TABLE destroys the table and everything depending on it")
-                    .with_code(RuleCode::Mg16)
-                    .with_range(stmt.syntax().text_range()),
-            );
         }
     }
 }

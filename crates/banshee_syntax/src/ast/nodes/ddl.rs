@@ -659,6 +659,19 @@ ast_node! {
     CopyStmt => COPY_STMT
 }
 
+impl CopyStmt {
+    /// Target of `COPY table [(columns)] FROM …`. Query exports have no target.
+    pub fn import_table(&self) -> Option<TableName> {
+        let table = support::child(&self.0)?;
+        let direction = self
+            .0
+            .children_with_tokens()
+            .filter_map(|e| e.into_token())
+            .find(|token| matches!(token.kind(), SyntaxKind::FROM_KW | SyntaxKind::TO_KW))?;
+        (direction.kind() == SyntaxKind::FROM_KW).then_some(table)
+    }
+}
+
 ast_node! {
     /// A `GRANT` statement.
     GrantStmt => GRANT_STMT
