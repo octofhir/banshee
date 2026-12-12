@@ -45,6 +45,29 @@ exposes a committed extension contract:
 `banshee_completion` likewise exposes its `SchemaProvider` / `FunctionProvider`
 traits. These will not change incompatibly within a minor version.
 
+## Complete JSONB fields from a host schema
+
+The standalone `banshee_completion` crate uses the parser without pulling in
+the HIR linter. An editor or agent can provide its own field descriptions through
+`banshee_completion::SchemaProvider::jsonb_schema`. No database connection
+or LSP process is required.
+
+```sql
+SELECT p.resource->'name'->0->>'fa' FROM clinical.patient AS p;
+```
+
+With the cursor after `fa`, completion looks up `clinical.patient.resource`
+and suggests `family` if the host describes it as a field of a `name` array
+element. The equivalent path `p.resource #>> '{name,0,fa}'` uses the same
+schema. Pass the full SQL document and the cursor's UTF-8 byte offset to
+`CompletionRequest::new`. Use `.with_parse(&parse)` to reuse an existing tree
+and `.with_schema_provider(&provider)` to supply the schema.
+
+Qualify the column in joins. Banshee infers a table for a bare JSONB column
+only when the current statement has a single relation. The alias and cursor
+handling described here requires a build from the current checkout.
+[See the tested Rust example](https://github.com/octofhir/banshee/blob/main/crates/banshee_completion/src/complete.rs).
+
 ## Stability
 
 Pre-1.0: the public API may change between minor versions. The intended surface

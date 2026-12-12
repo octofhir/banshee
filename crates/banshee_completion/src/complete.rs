@@ -27,7 +27,7 @@ fn floor_char_boundary(s: &str, mut offset: usize) -> usize {
 /// Returns the slice `&s[..offset]` but adjusted to the nearest valid
 /// UTF-8 char boundary if `offset` falls in the middle of a multi-byte character.
 #[inline]
-fn safe_slice_to(s: &str, offset: usize) -> &str {
+pub(crate) fn safe_slice_to(s: &str, offset: usize) -> &str {
     let safe_offset = floor_char_boundary(s, offset);
     &s[..safe_offset]
 }
@@ -145,6 +145,32 @@ impl<'a> CompletionRequest<'a> {
 }
 
 /// Performs completion at the specified position.
+///
+/// # Example
+///
+/// Supply a JSONB schema from the host and reuse its parsed document. The
+/// cursor is a UTF-8 byte offset just after `fa` inside the final key.
+///
+/// ```
+/// use banshee_completion::{
+///     CompletionRequest, JsonbField, JsonbFieldType, JsonbSchema, MemorySchemaProvider, complete,
+/// };
+///
+/// let name = JsonbSchema::new()
+///     .with_field(JsonbField::new("family", JsonbFieldType::String));
+/// let patient = JsonbSchema::new()
+///     .with_field(JsonbField::new("name", JsonbFieldType::Array).with_nested(name));
+/// let schema = MemorySchemaProvider::new()
+///     .add_jsonb_schema(Some("clinical".into()), "patient", "resource", patient);
+///
+/// let sql = "SELECT p.resource->'name'->0->>'fa' FROM clinical.patient AS p";
+/// let cursor = sql.find("' FROM").unwrap() as u32;
+/// let parse = banshee_parser::parse(sql);
+/// let result = complete(CompletionRequest::new(sql, cursor.into())
+///     .with_parse(&parse)
+///     .with_schema_provider(&schema));
+/// assert_eq!(result.items[0].label, "family");
+/// ```
 pub fn complete(request: CompletionRequest<'_>) -> CompletionResult {
     let owned_parse = request
         .parse
@@ -489,19 +515,6 @@ fn generate_completions(
         } => {
             let mut items = Vec::new();
 
-            // Use table from context if available, otherwise try to resolve from scope
-            let resolved_table = match table {
-                Some(t) => Some(t.clone()),
-                None => {
-                    let mut tables = resolve_tables_in_scope(&[], request.source, request.offset);
-                    if tables.is_empty() {
-                        tables = extract_tables_from_text_full(request.source);
-                    }
-                    tables.first().cloned()
-                }
-            };
-            let table_ref = resolved_table.as_deref();
-
             // The path includes the current accessor being typed.
             // For `resource->'name'->''` the path is ["name", ""].
             // We need to pop the last element (the current accessor) and use it as prefix.
@@ -512,7 +525,7 @@ fn generate_completions(
             // Get JSONB path completions from schema at the parent path
             items.extend(complete_jsonb_paths(
                 request.schema_provider,
-                table_ref,
+                table.as_deref(),
                 column,
                 &path,
             ));
@@ -824,10 +837,6 @@ fn extract_tables_from_text(source: &str, offset: TextSize) -> Vec<String> {
     let prefix = source.get(..offset).unwrap_or(source);
 
     extract_tables_from_text_slice(prefix)
-}
-
-fn extract_tables_from_text_full(source: &str) -> Vec<String> {
-    extract_tables_from_text_slice(source)
 }
 
 fn extract_tables_from_text_slice(text: &str) -> Vec<String> {

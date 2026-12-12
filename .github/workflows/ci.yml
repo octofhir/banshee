@@ -43,13 +43,20 @@ jobs:
         run: |
           python3 - <<'PYTHON'
           import subprocess
-          graph = subprocess.check_output([
-              "cargo", "tree", "--locked", "--edges", "normal",
-              "-p", "banshee_parser", "-p", "banshee_syntax", "-p", "banshee_hir",
-              "-p", "banshee_completion", "-p", "banshee_format",
-              "--prefix", "none", "--format", "{p}",
-          ], text=True)
-          packages = {line.split()[0] for line in graph.splitlines() if line.strip()}
+          def dependencies(*roots):
+              graph = subprocess.check_output([
+                  "cargo", "tree", "--locked", "--edges", "normal",
+                  "--prefix", "none", "--format", "{p}",
+                  *(arg for root in roots for arg in ("-p", root)),
+              ], text=True)
+              return {line.split()[0] for line in graph.splitlines() if line.strip()}
+
+          completion = dependencies("banshee_completion")
+          if "banshee_hir" in completion:
+              raise SystemExit("Standalone completion should not pull in the linter")
+          packages = completion | dependencies(
+              "banshee_parser", "banshee_syntax", "banshee_hir", "banshee_format",
+          )
           forbidden = packages & {
               "banshee", "banshee_lsp", "banshee_schema", "clap", "tokio", "sqlx",
           }

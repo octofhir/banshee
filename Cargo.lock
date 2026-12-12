@@ -155,7 +155,6 @@ dependencies = [
 name = "banshee_completion"
 version = "0.2.10"
 dependencies = [
- "banshee_hir",
  "banshee_parser",
  "banshee_syntax",
  "insta",

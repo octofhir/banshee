@@ -691,11 +691,11 @@ pub enum CompletionContext {
 
     /// JSONB field access.
     JsonbField {
-        /// The table name (if qualified, e.g., `patient` in `patient.resource`).
+        /// The relation for schema lookup, resolved from an alias or a single in-scope table.
         table: Option<String>,
         /// The base column name.
         column: String,
-        /// The current access path.
+        /// The path through the cursor, including the current key prefix.
         path: Vec<String>,
     },
 
