@@ -140,3 +140,27 @@ fn lock_warning_is_advisory_in_breaking_mode_and_can_be_excluded() -> anyhow::Re
     assert!(excluded.iter().any(|d| d["code"] == "MG27"));
     Ok(())
 }
+
+#[test]
+fn selecting_only_mg27_reports_the_first_statement_after_a_local_timeout_expires()
+-> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    std::fs::write(
+        dir.path().join("banshee.toml"),
+        "[lint]\nselect = [\"MG27\"]\n",
+    )?;
+    let sql = "BEGIN;\nSET LOCAL lock_timeout = '5s';\nALTER TABLE users ADD COLUMN photo bytea;\nCOMMIT;\nCREATE INDEX CONCURRENTLY users_name_idx ON users(name);";
+    std::fs::write(dir.path().join("migration.sql"), sql)?;
+    let output = Command::new(env!("CARGO_BIN_EXE_banshee"))
+        .current_dir(dir.path())
+        .args(["lint", "--format", "json", "migration.sql"])
+        .output()?;
+    assert_eq!(output.status.code(), Some(1));
+    let report: Value = serde_json::from_slice(&output.stdout)?;
+    let findings = report["diagnostics"].as_array().unwrap();
+    assert_eq!(findings.len(), 1, "{report}");
+    assert_eq!(findings[0]["code"], "MG27");
+    assert_eq!(findings[0]["line"], 5);
+    assert_eq!(findings[0]["fixable"], false);
+    Ok(())
+}

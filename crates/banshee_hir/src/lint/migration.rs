@@ -17,6 +17,7 @@
 //! `MG29` `ALTER DOMAIN ADD CONSTRAINT` · `MG30` concurrent partition detach ·
 //! `MG31` work under an ACCESS EXCLUSIVE lock.
 
+mod timeouts;
 mod transaction;
 pub(super) use transaction::TransactionSafety;
 use transaction::in_open_transaction;
@@ -1226,49 +1227,6 @@ impl Rule for PreferRepack {
                 ))
                 .with_code(RuleCode::Mg26)
                 .with_range(node.text_range()),
-            );
-        }
-    }
-}
-
-// ===========================================================================
-// MG27 — require a statement/lock timeout for lock-taking migrations
-// ===========================================================================
-
-/// MG27 — a migration that takes a heavy lock (`ALTER TABLE`, `CREATE INDEX`)
-/// without a prior `SET statement_timeout`/`SET lock_timeout` can block all
-/// traffic indefinitely while it waits behind a long-running query.
-pub(super) struct RequireTimeoutSettings;
-
-impl Rule for RequireTimeoutSettings {
-    fn codes(&self) -> &'static [RuleCode] {
-        &[RuleCode::Mg27]
-    }
-    fn group(&self) -> BuiltinLintPack {
-        BuiltinLintPack::Migration
-    }
-    fn run(&self, root: &banshee_syntax::SyntaxNode, analyzer: &mut Analyzer<'_>) {
-        let timeout_set = root.descendants().any(|n| {
-            n.kind() == SyntaxKind::SET_STMT
-                && (has_ident_text(n, "statement_timeout") || has_ident_text(n, "lock_timeout"))
-        });
-        if timeout_set {
-            return;
-        }
-        // Flag the first lock-taking statement only, so the file gets one note.
-        if let Some(first) = root.descendants().find(|n| {
-            matches!(
-                n.kind(),
-                SyntaxKind::ALTER_STMT | SyntaxKind::CREATE_INDEX_STMT
-            )
-        }) {
-            analyzer.emit(
-                Diagnostic::warning(
-                    "this migration takes a lock but sets no statement_timeout or lock_timeout; a \
-                     SET lock_timeout before it bounds how long it can block traffic",
-                )
-                .with_code(RuleCode::Mg27)
-                .with_range(first.text_range()),
             );
         }
     }

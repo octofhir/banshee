@@ -731,12 +731,17 @@ blocking reads and writes.
         fixable: false,
         summary: "Lock-taking migration without statement/lock timeout",
         explanation: "\
-A migration that takes a heavy lock (ALTER TABLE, CREATE INDEX) without a prior
-SET statement_timeout / SET lock_timeout can block all traffic indefinitely
-while it waits behind a long-running query. Set a lock_timeout first.
+A waiting ALTER TABLE or CREATE INDEX can delay other queries. This rule
+flags the first such statement with no earlier positive lock_timeout or
+statement_timeout setting in the file. Setting the timeout afterwards or
+setting it to zero leaves the wait unbounded by that setting.
 
-  bad:  ALTER TABLE t ADD COLUMN c int;
-  good: SET lock_timeout = '5s'; ALTER TABLE t ADD COLUMN c int;",
+  bad:  ALTER TABLE t ADD COLUMN c int; SET lock_timeout = '5s';
+  good: BEGIN; SET LOCAL lock_timeout = '5s'; ALTER TABLE t ADD COLUMN c int; COMMIT;
+
+SET LOCAL lasts until the explicit transaction ends. RESET, DEFAULT and
+rollbacks can remove a setting. Banshee checks literal values and cannot
+see server defaults, dynamic values or transactions opened by a runner.",
     },
     RuleDoc {
         code: "MG28",

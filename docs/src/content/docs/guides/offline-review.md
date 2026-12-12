@@ -47,6 +47,27 @@ still get advisory findings. Read the report even when the exit code is zero.
 In both modes `1` means findings blocked the check and `2` means the tool failed.
 [Migration policy](/banshee/guides/backward-compatible-migrations/)
 
+## Check the wait before a lock
+
+A timeout set after the statement cannot limit its wait. In this example,
+[MG27](/banshee/rules/mg27/) highlights the index build. The previous
+transaction's local setting expired at commit.
+
+```sql
+BEGIN;
+SET LOCAL lock_timeout = '5s';
+ALTER TABLE users ADD COLUMN photo bytea;
+COMMIT;
+CREATE INDEX CONCURRENTLY users_name_idx ON users(name);
+```
+
+Choose a session timeout before a concurrent index build if needed. Leave
+the build outside the transaction. The rule checks the first uncovered
+`ALTER TABLE` or `CREATE INDEX` in file order. It follows `SET`, `SET LOCAL`,
+`RESET`, explicit transactions and savepoints. Server defaults, dynamically
+computed values and external transaction wrappers remain unknown.
+[PostgreSQL SET](https://www.postgresql.org/docs/current/sql-set.html)
+
 ## Review work after a lock
 
 ```sql

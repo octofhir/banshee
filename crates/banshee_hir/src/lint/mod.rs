@@ -110,7 +110,6 @@ pub(crate) fn builtin_rules() -> &'static [&'static dyn Rule] {
         &migration::IdentifierTooLong,
         &migration::ReindexConcurrently,
         &migration::PreferRepack,
-        &migration::RequireTimeoutSettings,
         &migration::DomainWithConstraint,
         &migration::AlterDomainAddConstraint,
         &migration::PartitionDetachConcurrently,
