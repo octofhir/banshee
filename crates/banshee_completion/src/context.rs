@@ -10,7 +10,9 @@ use text_size::TextSize;
 
 use crate::types::CompletionContext;
 
+mod cursor;
 mod jsonpath;
+use cursor::{find_node_at_offset, find_token_at_offset};
 mod projection;
 pub(crate) use jsonpath::JsonPathColumn;
 pub(crate) use projection::LocalRelations;
@@ -68,47 +70,6 @@ pub(crate) fn detect_bound_context(
             ..Bindings::default()
         },
     )
-}
-
-/// Finds the token at or immediately before the given offset.
-fn find_token_at_offset(root: &SyntaxNode, offset: TextSize) -> Option<SyntaxToken> {
-    // Try to find a token that contains the offset
-    let mut best_token: Option<SyntaxToken> = None;
-    let mut best_non_trivia: Option<SyntaxToken> = None;
-
-    for token in root
-        .descendants_with_tokens()
-        .filter_map(|it| it.into_token())
-    {
-        let range = token.text_range();
-        if range.contains(offset) || range.end() == offset {
-            if token.kind().is_trivia() {
-                return best_non_trivia
-                    .or(best_token)
-                    .or_else(|| Some(token.clone()));
-            }
-            return Some(token.clone());
-        }
-        if range.end() <= offset {
-            best_token = Some(token.clone());
-            if !token.kind().is_trivia() {
-                best_non_trivia = Some(token.clone());
-            }
-        }
-    }
-
-    best_non_trivia.or(best_token)
-}
-
-/// Finds the deepest node containing the offset.
-///
-/// The end is inclusive: a cursor at the end of the text (the common case
-/// while typing) must still resolve to the clause being written.
-fn find_node_at_offset(root: &SyntaxNode, offset: TextSize) -> Option<SyntaxNode> {
-    root.descendants()
-        .filter(|n| n.text_range().contains_inclusive(offset))
-        .last()
-        .cloned()
 }
 
 /// Detects context using both token and node information.
