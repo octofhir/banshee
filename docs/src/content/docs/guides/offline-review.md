@@ -48,6 +48,21 @@ still get advisory findings. Read the report even when the exit code is zero.
 In both modes `1` means findings blocked the check and `2` means the tool failed.
 [Migration policy](/banshee/guides/backward-compatible-migrations/)
 
+## Check an unsaved buffer
+
+Use a virtual filename for generated SQL or an editor buffer with pending
+changes. Run from the project root to use its local schema cache.
+
+```sh
+printf '%s\n' 'select 1;' | banshee --offline lint --format json --stdin-filename app/draft.sql -
+printf '%s\n' 'select 1;' | banshee --offline fix --stdin-filename app/draft.sql -
+printf '%s' 'SELECT ' | banshee --offline complete --format json --offset 7 --stdin-filename app/draft.sql -
+```
+
+These commands look for `banshee.toml` starting in `app/`. The JSON reports
+name `app/draft.sql`, even if the file does not exist. The second command
+prints edited SQL without overwriting a saved copy.
+
 ## Review an index drop
 
 ```sql

@@ -88,6 +88,10 @@ to PostgreSQL, including with a database-enabled binary. The same global flag
 works with `complete`, `fix` and `lsp`. A local cache matching the configured
 connection and schema may be used even after expiry.
 
+For unsaved SQL, `--stdin-filename app/draft.sql` tells `lint`, `fix`, `format`
+and `complete` where to discover configuration. The path labels diagnostics
+and stays untouched. Pipe SQL to stdin and read fixes from stdout.
+
 `format` prints one input to stdout. Use `--write` or `--check` for multiple
 files. The formatter checks that output preserves SQL tokens and significant
 whitespace. If it cannot safely format an input, it reports the file and exits

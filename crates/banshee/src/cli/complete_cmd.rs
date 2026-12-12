@@ -8,13 +8,17 @@ use clap::{Args, ValueEnum};
 use serde::Serialize;
 use text_size::TextSize;
 
-use super::io::{self, gather_inputs};
+use super::io;
 use super::{Cli, exit};
 
 #[derive(Args, Debug)]
 pub struct CompleteArgs {
     /// File to complete in. Use `-` or omit to read stdin.
     path: Option<PathBuf>,
+
+    /// Use this file's location for config discovery and diagnostics with stdin.
+    #[arg(long, value_name = "PATH")]
+    stdin_filename: Option<PathBuf>,
 
     /// Output format.
     #[arg(long, value_enum, default_value_t = CompleteFormat::Human)]
@@ -48,8 +52,7 @@ pub fn run(args: &CompleteArgs, cli: &Cli) -> Result<u8> {
     if !io::reads_stdin(paths) && args.path.as_ref().is_some_and(|p| p.is_dir()) {
         bail!("complete expects a single file or stdin");
     }
-    let config = cli.load_config(&io::discovery_anchor(paths))?;
-    let inputs = gather_inputs(paths)?;
+    let (config, inputs) = io::configured_inputs(cli, paths, args.stdin_filename.as_deref())?;
     let [input] = inputs.as_slice() else {
         bail!("complete expects a single file or stdin");
     };

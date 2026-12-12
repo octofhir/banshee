@@ -6,7 +6,7 @@ use anyhow::{Context, Result, bail};
 use clap::Args;
 use rayon::prelude::*;
 
-use super::io::{self, gather_inputs};
+use super::io;
 use super::{Cli, exit};
 
 #[derive(Args, Debug)]
@@ -37,21 +37,7 @@ pub fn run(args: &FormatArgs, cli: &Cli) -> Result<u8> {
     if args.write && reads_stdin {
         bail!("--write requires file inputs, not stdin");
     }
-    let anchor = if let Some(filename) = &args.stdin_filename {
-        if !reads_stdin {
-            bail!("--stdin-filename requires stdin input");
-        }
-        let absolute = std::path::absolute(filename)?;
-        absolute.parent().unwrap_or(&absolute).to_path_buf()
-    } else {
-        io::discovery_anchor(&args.paths)
-    };
-
-    let config = cli.load_config(&anchor)?;
-    let mut inputs = gather_inputs(&args.paths)?;
-    if let (Some(filename), [input]) = (&args.stdin_filename, inputs.as_mut_slice()) {
-        input.label = filename.display().to_string();
-    }
+    let (config, inputs) = io::configured_inputs(cli, &args.paths, args.stdin_filename.as_deref())?;
     if !args.write && !args.check && inputs.len() > 1 {
         bail!("stdout formatting requires one input. Use --write or --check for multiple files");
     }

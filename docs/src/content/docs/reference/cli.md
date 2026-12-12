@@ -17,6 +17,13 @@ banshee lsp
 
 Inputs are files, directories (walked for `*.sql`), or stdin (`-`).
 
+For `format`, `lint`, `fix` and `complete`, pass `--stdin-filename PATH` with
+stdin to use the nearest config above the file's directory. The path may be
+unsaved. It labels reports and diffs. SQL is always read from stdin and
+`fix` returns edited SQL on stdout. Combining a virtual filename with file
+inputs or `--write` is an error. An explicit `--config` takes precedence.
+As with plain stdin, `lint.exclude-paths` only filters on-disk inputs.
+
 ## Global flags
 
 - `--config <FILE>` — use this `banshee.toml` instead of discovery.
@@ -30,8 +37,7 @@ Inputs are files, directories (walked for `*.sql`), or stdin (`-`).
 - **`format`** — print formatted SQL from one input. Use `--write` to rewrite
   files in place or `--check` to check files without writing. `--check` exits
   `1` if a file needs formatting. A formatting error exits `2` before any SQL
-  is printed or files are rewritten. `--stdin-filename PATH` supplies the path
-  for configuration discovery and diagnostics when reading stdin.
+  is printed or files are rewritten.
 - **`lint`** — report findings. `--format` selects `human` / `json` / `github`
   (PR annotations) / `sarif` (code scanning). The [JSON format](/banshee/guides/offline-review/)
   emits one object per input file on a separate line. `--statistics` prints a

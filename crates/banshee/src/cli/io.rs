@@ -72,13 +72,32 @@ pub fn apply_exclude_paths(inputs: Vec<InputFile>, patterns: &[String]) -> Resul
         .collect())
 }
 
-/// The directory a path lives in, for config discovery; falls back to cwd.
-pub fn discovery_anchor(paths: &[PathBuf]) -> PathBuf {
-    paths
-        .iter()
-        .find(|p| p.as_os_str() != "-")
-        .cloned()
-        .unwrap_or_else(|| PathBuf::from("."))
+/// Read the nearest SQL tooling settings before consuming stdin. A virtual
+/// filename supplies a label and a directory, never a filesystem input.
+pub fn configured_inputs(
+    cli: &super::Cli,
+    paths: &[PathBuf],
+    stdin_filename: Option<&Path>,
+) -> Result<(banshee_config::BansheeConfig, Vec<InputFile>)> {
+    let anchor = if let Some(filename) = stdin_filename {
+        if !reads_stdin(paths) {
+            anyhow::bail!("--stdin-filename requires stdin input");
+        }
+        let absolute = std::path::absolute(filename)?;
+        absolute.parent().unwrap_or(&absolute).to_path_buf()
+    } else {
+        let near = paths
+            .iter()
+            .find(|p| p.as_os_str() != "-")
+            .map_or(Path::new("."), PathBuf::as_path);
+        std::path::absolute(near)?
+    };
+    let config = cli.load_config(&anchor)?;
+    let mut inputs = gather_inputs(paths)?;
+    if let (Some(filename), [input]) = (stdin_filename, inputs.as_mut_slice()) {
+        input.label = filename.display().to_string();
+    }
+    Ok((config, inputs))
 }
 
 fn read_file(path: &Path) -> Result<InputFile> {

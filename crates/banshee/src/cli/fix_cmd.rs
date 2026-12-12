@@ -8,13 +8,17 @@ use clap::Args;
 use rayon::prelude::*;
 
 use super::analysis;
-use super::io::{self, gather_inputs};
+use super::io;
 use super::{Cli, exit};
 
 #[derive(Args, Debug)]
 pub struct FixArgs {
     /// Files or directories to fix. Use `-` or omit to read stdin.
     paths: Vec<PathBuf>,
+
+    /// Use this file's location for config discovery and diagnostics with stdin.
+    #[arg(long, value_name = "PATH", conflicts_with = "write")]
+    stdin_filename: Option<PathBuf>,
 
     /// Print a unified-ish diff instead of writing changes.
     #[arg(long)]
@@ -34,8 +38,7 @@ pub struct FixArgs {
 }
 
 pub fn run(args: &FixArgs, cli: &Cli) -> Result<u8> {
-    let config = cli.load_config(&io::discovery_anchor(&args.paths))?;
-    let inputs = gather_inputs(&args.paths)?;
+    let (config, inputs) = io::configured_inputs(cli, &args.paths, args.stdin_filename.as_deref())?;
     let provider = super::schema::resolve(&config, cli.offline)?;
     let provider_ref = provider
         .as_ref()

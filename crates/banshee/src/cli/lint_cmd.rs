@@ -9,13 +9,17 @@ use clap::Args;
 use rayon::prelude::*;
 use serde::Serialize;
 
-use super::io::{self, InputFile, gather_inputs, line_col};
+use super::io::{self, InputFile, line_col};
 use super::{Cli, ReportFormat, exit};
 
 #[derive(Args, Debug)]
 pub struct LintArgs {
     /// Files or directories to lint. Use `-` or omit to read stdin.
     paths: Vec<PathBuf>,
+
+    /// Use this file's location for config discovery and diagnostics with stdin.
+    #[arg(long, value_name = "PATH")]
+    stdin_filename: Option<PathBuf>,
 
     /// Output format.
     #[arg(long, value_enum, default_value_t = ReportFormat::Human)]
@@ -39,11 +43,11 @@ pub struct LintArgs {
 }
 
 pub fn run(args: &LintArgs, cli: &Cli) -> Result<u8> {
-    let mut config = cli.load_config(&io::discovery_anchor(&args.paths))?;
+    let (mut config, inputs) =
+        io::configured_inputs(cli, &args.paths, args.stdin_filename.as_deref())?;
     if args.breaking {
         escalate_breaking(&mut config);
     }
-    let inputs = gather_inputs(&args.paths)?;
     let inputs = io::apply_exclude_paths(inputs, &config.lint.exclude_paths)?;
     let provider = super::schema::resolve(&config, cli.offline)?;
     let provider_ref = provider
@@ -188,7 +192,17 @@ fn report_human(input: &InputFile, diags: &[Diagnostic], color: bool) {
     );
 }
 
+/// Workflow commands reserve delimiters in properties and line breaks in data.
+fn escape_annotation(text: &str) -> String {
+    text.replace('%', "%25")
+        .replace('\r', "%0D")
+        .replace('\n', "%0A")
+}
+
 fn report_github(input: &InputFile, diags: &[Diagnostic]) {
+    let file = escape_annotation(&input.label)
+        .replace(':', "%3A")
+        .replace(',', "%2C");
     for d in diags {
         let (line, col) = d
             .range
@@ -200,8 +214,8 @@ fn report_github(input: &InputFile, diags: &[Diagnostic]) {
         };
         let code = d.code.map(|c| c.as_str()).unwrap_or("");
         println!(
-            "::{level} file={},line={},col={}::{} {}",
-            input.label, line, col, code, d.message
+            "::{level} file={file},line={line},col={col}::{code} {}",
+            escape_annotation(&d.message)
         );
     }
 }
