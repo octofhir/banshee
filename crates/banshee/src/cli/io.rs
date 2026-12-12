@@ -132,24 +132,6 @@ fn collect_sql_files(dir: &Path, out: &mut Vec<InputFile>) -> Result<()> {
     Ok(())
 }
 
-/// Escapes a string as a JSON string literal (including surrounding quotes).
-pub fn json_escape(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() + 2);
-    out.push('"');
-    for ch in s.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
-}
-
 /// Converts a byte offset into 1-based line and column numbers.
 pub fn line_col(source: &str, offset: u32) -> (usize, usize) {
     let offset = offset as usize;

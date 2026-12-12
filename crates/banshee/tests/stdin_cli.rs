@@ -134,3 +134,26 @@ fn github_annotations_keep_unusual_file_names_in_one_property() -> anyhow::Resul
     );
     Ok(())
 }
+
+#[test]
+fn parse_json_round_trips_control_characters_as_one_line() -> anyhow::Result<()> {
+    let dir = project()?;
+    let literal = "'🐘\u{01}\u{08}\u{0c}\u{1f}\\\"\t\r\n'";
+    let sql = format!("SELECT {literal};");
+    let output = run(&dir, &["parse", "--format", "json", "-"], &sql)?;
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout.iter().filter(|&&b| b == b'\n').count(), 1);
+    let tree: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+    let mut nodes = vec![&tree];
+    while let Some(node) = nodes.pop() {
+        if node["text"] == literal {
+            assert_eq!(node["start"], 7);
+            assert_eq!(node["end"], 7 + literal.len());
+            return Ok(());
+        }
+        if let Some(children) = node["children"].as_array() {
+            nodes.extend(children);
+        }
+    }
+    anyhow::bail!("missing SQL literal in parse tree")
+}

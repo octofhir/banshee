@@ -860,23 +860,27 @@ pub fn run(args: &RulesArgs) -> Result<u8> {
 
     match args.format {
         RulesFormat::Json => {
-            let items: Vec<String> = selected
+            #[derive(serde::Serialize)]
+            struct Entry {
+                code: &'static str,
+                group: &'static str,
+                fixable: bool,
+                summary: &'static str,
+            }
+            let items: Vec<_> = selected
                 .iter()
-                .map(|r| {
-                    format!(
-                        "{{\"code\":\"{}\",\"group\":\"{}\",\"fixable\":{},\"summary\":\"{}\"}}",
-                        r.code,
-                        category(r.code),
-                        r.fixable,
-                        json_escape(r.summary),
-                    )
+                .map(|r| Entry {
+                    code: r.code,
+                    group: category(r.code),
+                    fixable: r.fixable,
+                    summary: r.summary,
                 })
                 .collect();
-            println!("[{}]", items.join(","));
+            println!("{}", serde_json::to_string(&items)?);
         }
         RulesFormat::Human => {
             println!(
-                "Prefixes: AL = aliasing, AM = ambiguity, ST = structure, SF = safety, JB = JSONB, CV = convention, CP = capitalisation, RF = references\n"
+                "Prefixes: AL = aliasing, AM = ambiguity, ST = structure, SF = safety, JB = JSONB, CV = convention, CP = capitalisation, RF = references, MG = migration\n"
             );
             println!("{:<6} {:<8} DESCRIPTION", "CODE", "FIXABLE");
             for r in &selected {
@@ -890,19 +894,4 @@ pub fn run(args: &RulesArgs) -> Result<u8> {
         }
     }
     Ok(exit::OK)
-}
-
-/// Minimal JSON string escaping for the summary text.
-fn json_escape(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\t' => out.push_str("\\t"),
-            _ => out.push(c),
-        }
-    }
-    out
 }
