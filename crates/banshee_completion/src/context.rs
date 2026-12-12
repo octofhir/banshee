@@ -11,7 +11,16 @@ use text_size::TextSize;
 use crate::types::CompletionContext;
 
 mod jsonpath;
+mod projection;
 pub(crate) use jsonpath::JsonPathColumn;
+pub(crate) use projection::LocalRelations;
+pub use projection::{CteInfo, collect_cte_info, find_cte_columns};
+
+#[derive(Default)]
+pub(crate) struct Bindings {
+    pub jsonpath: Option<JsonPathColumn>,
+    pub relations: LocalRelations,
+}
 
 /// Detects the completion context at a given offset in the source.
 pub fn detect_context(parse: &Parse, offset: TextSize) -> CompletionContext {
@@ -21,16 +30,22 @@ pub fn detect_context(parse: &Parse, offset: TextSize) -> CompletionContext {
 pub(crate) fn detect_bound_context(
     parse: &Parse,
     offset: TextSize,
-) -> (CompletionContext, Option<JsonPathColumn>) {
+) -> (CompletionContext, Bindings) {
     let root = parse.syntax();
 
     // Find the token at or before the offset
     let token = find_token_at_offset(&root, offset);
-    if let Some(context) = token
+    if let Some((context, jsonpath)) = token
         .as_ref()
         .and_then(|token| jsonpath::detect(token, offset))
     {
-        return context;
+        return (
+            context,
+            Bindings {
+                jsonpath,
+                ..Bindings::default()
+            },
+        );
     }
 
     // Find the node containing the offset
@@ -42,7 +57,17 @@ pub(crate) fn detect_bound_context(
         (None, Some(node)) => detect_context_from_node(node, offset),
         (None, None) => detect_statement_start(&root, offset),
     };
-    (context, None)
+    let relations = match (&context, node.as_ref()) {
+        (CompletionContext::JsonbField { .. }, _) | (_, None) => LocalRelations::default(),
+        (_, Some(node)) => LocalRelations::at(node),
+    };
+    (
+        context,
+        Bindings {
+            relations,
+            ..Bindings::default()
+        },
+    )
 }
 
 /// Finds the token at or immediately before the given offset.
@@ -210,15 +235,16 @@ fn detect_jsonb_context(
 }
 
 fn jsonb_table(node: &SyntaxNode, qualifier: Option<String>) -> Option<String> {
-    match qualifier {
-        Some(name) => Some(resolve_table_qualifier(node, &name)),
-        None => nearest_statement_scope(node).and_then(|statement| {
-            match scoped_table_refs(&statement).as_slice() {
-                [table] => extract_table_name(table),
-                _ => None,
-            }
-        }),
-    }
+    let local = LocalRelations::at(node);
+    let relation = match qualifier {
+        Some(name) => resolve_table_qualifier(node, &name),
+        None => match local.tables.as_deref()? {
+            [table] => table.clone(),
+            _ => return None,
+        },
+    };
+    // Do not assign a same-named catalog table's shape to a local projection.
+    local.columns(&relation).is_none().then_some(relation)
 }
 
 /// Extracts a qualified column name from a COLUMN_REF node.
@@ -647,21 +673,6 @@ fn nearest_statement_scope(node: &SyntaxNode) -> Option<SyntaxNode> {
         .cloned()
 }
 
-fn statement_ancestors(node: &SyntaxNode) -> Vec<SyntaxNode> {
-    node.ancestors()
-        .filter(|n| {
-            matches!(
-                n.kind(),
-                SyntaxKind::SELECT_STMT
-                    | SyntaxKind::UPDATE_STMT
-                    | SyntaxKind::DELETE_STMT
-                    | SyntaxKind::INSERT_STMT
-            )
-        })
-        .cloned()
-        .collect()
-}
-
 fn extract_table_name_tokens(node: &SyntaxNode) -> Option<String> {
     let mut name = String::new();
     for token in node
@@ -692,14 +703,6 @@ fn find_tables_in_scope(node: &SyntaxNode) -> Vec<String> {
                 && !tables.contains(&name)
             {
                 tables.push(name);
-            }
-        }
-    }
-
-    for statement in statement_ancestors(node) {
-        for child in statement.children() {
-            if child.kind() == SyntaxKind::WITH_CLAUSE {
-                collect_ctes(&child, &mut tables);
             }
         }
     }
@@ -842,207 +845,6 @@ fn is_target_alias_stop_token(kind: SyntaxKind) -> bool {
             | SyntaxKind::RETURNING_KW
             | SyntaxKind::ON_KW
     )
-}
-
-/// Collects CTE names from a WITH clause.
-fn collect_ctes(with_clause: &SyntaxNode, tables: &mut Vec<String>) {
-    for cte_info in collect_cte_info(with_clause) {
-        if !tables.contains(&cte_info.name) {
-            tables.push(cte_info.name);
-        }
-    }
-}
-
-/// Information about a Common Table Expression.
-#[derive(Clone, Debug)]
-pub struct CteInfo {
-    /// The CTE name.
-    pub name: String,
-    /// The columns exposed by this CTE (explicit or inferred).
-    pub columns: Vec<String>,
-}
-
-/// Collects detailed CTE information including columns from a WITH clause.
-pub fn collect_cte_info(with_clause: &SyntaxNode) -> Vec<CteInfo> {
-    let mut ctes = Vec::new();
-
-    for child in with_clause.descendants() {
-        if child.kind() == SyntaxKind::CTE
-            && let Some(info) = extract_cte_info(&child)
-        {
-            ctes.push(info);
-        }
-    }
-
-    ctes
-}
-
-/// Extracts CTE name and columns from a CTE node.
-fn extract_cte_info(cte: &SyntaxNode) -> Option<CteInfo> {
-    let mut name = None;
-    let mut explicit_columns = Vec::new();
-    let mut in_column_list = false;
-    let mut found_as = false;
-
-    // Parse the CTE structure: name (col1, col2, ...) AS (SELECT ...)
-    for child in cte.children_with_tokens() {
-        if let Some(token) = child.as_token() {
-            match token.kind() {
-                SyntaxKind::IDENT | SyntaxKind::QUOTED_IDENT => {
-                    if name.is_none() {
-                        // First IDENT is the CTE name
-                        name = Some(token.text().to_string());
-                    } else if in_column_list && !found_as {
-                        // IDENT inside column list
-                        explicit_columns.push(token.text().to_string());
-                    }
-                }
-                SyntaxKind::L_PAREN if name.is_some() && !found_as => {
-                    in_column_list = true;
-                }
-                SyntaxKind::R_PAREN if in_column_list && !found_as => {
-                    in_column_list = false;
-                }
-                SyntaxKind::AS_KW => {
-                    found_as = true;
-                    in_column_list = false;
-                }
-                _ => {}
-            }
-        } else if let Some(node) = child.as_node()
-            && found_as
-            && explicit_columns.is_empty()
-        {
-            explicit_columns = infer_cte_output_columns(&node);
-        }
-    }
-
-    name.map(|n| CteInfo {
-        name: n,
-        columns: explicit_columns,
-    })
-}
-
-fn infer_cte_output_columns(statement: &SyntaxNode) -> Vec<String> {
-    match statement.kind() {
-        SyntaxKind::SELECT_STMT => extract_select_output_columns(statement),
-        SyntaxKind::INSERT_STMT | SyntaxKind::UPDATE_STMT | SyntaxKind::DELETE_STMT => {
-            extract_returning_output_columns(statement)
-        }
-        _ => Vec::new(),
-    }
-}
-
-/// Extracts output column names from a SELECT statement.
-fn extract_select_output_columns(select: &SyntaxNode) -> Vec<String> {
-    let item_list = select
-        .children()
-        .find(|c| c.kind() == SyntaxKind::SELECT_ITEM_LIST)
-        .or_else(|| {
-            select
-                .children()
-                .find(|c| c.kind() == SyntaxKind::SELECT_CLAUSE)
-                .and_then(|clause| {
-                    clause
-                        .children()
-                        .find(|child| child.kind() == SyntaxKind::SELECT_ITEM_LIST)
-                })
-        });
-
-    let Some(item_list) = item_list else {
-        return Vec::new();
-    };
-
-    item_list
-        .children()
-        .filter(|item| item.kind() == SyntaxKind::SELECT_ITEM)
-        .filter_map(extract_select_item_name)
-        .collect()
-}
-
-fn extract_returning_output_columns(statement: &SyntaxNode) -> Vec<String> {
-    let Some(returning_clause) = statement
-        .children()
-        .find(|c| c.kind() == SyntaxKind::RETURNING_CLAUSE)
-    else {
-        return Vec::new();
-    };
-
-    let direct_items: Vec<_> = returning_clause
-        .children()
-        .filter(|child| child.kind() == SyntaxKind::SELECT_ITEM)
-        .filter_map(extract_select_item_name)
-        .collect();
-
-    if !direct_items.is_empty() {
-        return direct_items;
-    }
-
-    returning_clause
-        .children()
-        .filter_map(extract_select_item_name)
-        .collect()
-}
-
-/// Extracts the output name from a SELECT item.
-/// Returns the alias if present, otherwise the column name.
-fn extract_select_item_name(item: &SyntaxNode) -> Option<String> {
-    // Check for explicit alias: expr AS name
-    for child in item.children() {
-        if child.kind() == SyntaxKind::ALIAS {
-            for token in child.children_with_tokens().filter_map(|c| c.into_token()) {
-                if token.kind() == SyntaxKind::IDENT || token.kind() == SyntaxKind::QUOTED_IDENT {
-                    return Some(token.text().to_string());
-                }
-            }
-        }
-    }
-
-    // No alias - try to extract column name from expression
-    // Look for COLUMN_REF first
-    for child in item.descendants() {
-        if child.kind() == SyntaxKind::COLUMN_REF {
-            // Return the last IDENT (column name, not table qualifier)
-            let mut last_ident = None;
-            for token in child.children_with_tokens().filter_map(|c| c.into_token()) {
-                if token.kind() == SyntaxKind::IDENT || token.kind() == SyntaxKind::QUOTED_IDENT {
-                    last_ident = Some(token.text().to_string());
-                }
-            }
-            if last_ident.is_some() {
-                return last_ident;
-            }
-        }
-    }
-
-    // Fallback: look for any IDENT in the item
-    for token in item
-        .descendants_with_tokens()
-        .filter_map(|c| c.into_token())
-    {
-        if matches!(token.kind(), SyntaxKind::IDENT | SyntaxKind::QUOTED_IDENT) {
-            return Some(token.text().to_string());
-        }
-    }
-
-    None
-}
-
-/// Finds CTE columns for a given CTE name in scope.
-pub fn find_cte_columns(node: &SyntaxNode, cte_name: &str) -> Vec<String> {
-    for statement in statement_ancestors(node) {
-        for child in statement.children() {
-            if child.kind() == SyntaxKind::WITH_CLAUSE {
-                for cte_info in collect_cte_info(&child) {
-                    if cte_info.name == cte_name {
-                        return cte_info.columns;
-                    }
-                }
-            }
-        }
-    }
-
-    Vec::new()
 }
 
 /// Finds CTE columns for the statement scope at the given offset.

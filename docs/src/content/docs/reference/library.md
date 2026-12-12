@@ -45,6 +45,27 @@ exposes a committed extension contract:
 `banshee_completion` likewise exposes its `SchemaProvider` / `FunctionProvider`
 traits. These will not change incompatibly within a minor version.
 
+## Complete query-local columns
+
+Use the full SQL document even when the projection is unfinished. For example,
+put the cursor after ``p.`` in this query.
+
+```sql
+WITH people AS (
+  SELECT u.id AS user_id, upper(u.name) AS display_name FROM app.users AS u
+)
+SELECT p. FROM people AS p;
+```
+
+The candidates are ``display_name`` and ``user_id``. A local CTE takes priority
+over a catalog table named ``people``. You can still request physical columns
+using ``FROM public.people AS p``. Names can also come from a subquery's
+projection, an explicit column list or a data-changing CTE's ``RETURNING``.
+
+Only visible relations supply unqualified columns. A non-recursive CTE can
+reference earlier siblings. The engine skips unnamed computed expressions
+and does not expand ``*`` in a local projection or infer its JSON shape.
+
 ## Complete JSONB fields from a host schema
 
 The standalone `banshee_completion` crate uses the parser without pulling in

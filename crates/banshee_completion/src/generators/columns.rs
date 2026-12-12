@@ -1,8 +1,52 @@
 //! Column completion generator.
 
 use super::resolve_table_lookup;
+use crate::context::LocalRelations;
 use crate::providers::SchemaProvider;
 use crate::types::{CompletionData, CompletionItem, CompletionItemKind};
+
+/// Query-local outputs shadow catalog rows, even when the local projection
+/// has no known names or no names match the prefix.
+pub(crate) fn complete_scoped_columns(
+    local: &LocalRelations,
+    provider: Option<&dyn SchemaProvider>,
+    table: Option<&str>,
+    tables: &[String],
+    prefix: Option<&str>,
+) -> Vec<CompletionItem> {
+    if local.is_empty() {
+        return complete_columns(provider, table, tables, prefix);
+    }
+    let mut items = Vec::new();
+    let prefix_lower = prefix.map(str::to_lowercase).unwrap_or_default();
+    let mut add = |table: &str| {
+        if let Some(columns) = local.columns(table) {
+            for column in columns {
+                if column.to_lowercase().starts_with(&prefix_lower) {
+                    items.push(
+                        CompletionItem::new(CompletionItemKind::Column, column).with_data(
+                            CompletionData::Column {
+                                table: Some(table.to_owned()),
+                                name: column.clone(),
+                                data_type: None,
+                            },
+                        ),
+                    );
+                }
+            }
+        } else {
+            items.extend(complete_columns(provider, Some(table), &[], prefix));
+        }
+    };
+    if let Some(table) = table {
+        add(table);
+    } else {
+        for name in tables {
+            add(name);
+        }
+    }
+    items
+}
 
 /// Generates column completion items.
 ///

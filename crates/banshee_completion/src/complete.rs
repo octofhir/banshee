@@ -47,10 +47,11 @@ fn cursor_in_jsonb_key(source: &str, offset: usize) -> bool {
     before[op_idx..].matches('\'').count() % 2 == 1
 }
 
-use crate::context::{JsonPathColumn, detect_bound_context, find_cte_columns_at_offset};
+use crate::context::{Bindings, detect_bound_context};
+use crate::generators::columns::complete_scoped_columns;
 use crate::generators::{
-    JsonbArgCompletion, complete_columns, complete_functions, complete_jsonb_paths,
-    complete_jsonpath, complete_keywords, complete_tables, get_jsonb_arg_completion,
+    JsonbArgCompletion, complete_functions, complete_jsonb_paths, complete_jsonpath,
+    complete_keywords, complete_tables, get_jsonb_arg_completion,
 };
 use crate::providers::{FunctionProvider, SchemaProvider};
 use crate::triggers::{detect_jsonb_trigger, detect_jsonpath_in_string};
@@ -172,23 +173,21 @@ impl<'a> CompletionRequest<'a> {
 /// assert_eq!(result.items[0].label, "family");
 /// ```
 pub fn complete(request: CompletionRequest<'_>) -> CompletionResult {
-    let owned_parse = request
-        .parse
-        .is_none()
-        .then(|| banshee_parser::parse(request.source));
-    let parse = request.parse.or(owned_parse.as_ref());
-
-    // Detect the completion context
-    let (mut context, jsonpath_column) = match parse {
-        Some(parse) => detect_bound_context(parse, request.offset),
-        None => (CompletionContext::Unknown, None),
+    let owned;
+    let parse = match request.parse {
+        Some(parse) => parse,
+        None => {
+            owned = banshee_parser::parse(request.source);
+            &owned
+        }
     };
+    let (mut context, bindings) = detect_bound_context(parse, request.offset);
 
     if matches!(context, CompletionContext::Unknown) {
         context = detect_context_from_text(request.source, request.offset);
     }
 
-    let mut items = generate_completions(&context, &request, parse, jsonpath_column.as_ref());
+    let mut items = generate_completions(&context, &request, &bindings);
     items.retain(|item| match item.kind {
         CompletionItemKind::Keyword => request.keywords,
         CompletionItemKind::Function => request.functions,
@@ -315,9 +314,19 @@ fn detect_context_from_text(source: &str, offset: TextSize) -> CompletionContext
 fn generate_completions(
     context: &CompletionContext,
     request: &CompletionRequest<'_>,
-    parse: Option<&Parse>,
-    jsonpath_column: Option<&JsonPathColumn>,
+    bindings: &Bindings,
 ) -> Vec<CompletionItem> {
+    let tables_in_scope = |tables: &[String]| {
+        if !tables.is_empty() {
+            tables.to_vec()
+        } else if let Some(current) = &bindings.relations.tables {
+            // An empty FROM in a valid statement must not inherit names
+            // from CTE bodies or previous statements via a text search.
+            current.clone()
+        } else {
+            extract_tables_from_text(request.source, request.offset)
+        }
+    };
     match context {
         CompletionContext::Statement => {
             // Statement start keywords
@@ -326,11 +335,12 @@ fn generate_completions(
 
         CompletionContext::SelectColumn { tables } => {
             let mut items = Vec::new();
-            let tables = resolve_tables_in_scope(tables, request.source, request.offset);
+            let tables = tables_in_scope(tables);
             let prefix = get_prefix_at_offset(request.source, request.offset);
 
             // Add columns from tables in scope
-            items.extend(complete_columns(
+            items.extend(complete_scoped_columns(
+                &bindings.relations,
                 request.schema_provider,
                 None,
                 &tables,
@@ -360,6 +370,23 @@ fn generate_completions(
 
             let mut items = complete_tables(request.schema_provider, schema, table_prefix);
 
+            if schema.is_none() && !bindings.relations.ctes.is_empty() {
+                items.retain(|item| !bindings.relations.is_cte(&item.label));
+                let prefix = table_prefix.unwrap_or_default().to_lowercase();
+                for cte in &bindings.relations.ctes {
+                    if cte.name.to_lowercase().starts_with(&prefix) {
+                        items.push(
+                            CompletionItem::new(CompletionItemKind::Alias, &cte.name)
+                                .with_detail("Common table expression")
+                                .with_data(crate::types::CompletionData::Table {
+                                    schema: None,
+                                    name: cte.name.clone(),
+                                }),
+                        );
+                    }
+                }
+            }
+
             // If no schema specified, also suggest schemas
             if schema.is_none() && table_prefix.is_none() {
                 items.extend(crate::generators::tables::complete_schemas(
@@ -378,37 +405,23 @@ fn generate_completions(
             match table {
                 Some(t) => {
                     // Qualified column reference
-                    let mut items =
-                        complete_columns(request.schema_provider, Some(t), &[], prefix.as_deref());
-
-                    // If no columns from schema provider, check if it's a CTE
-                    if items.is_empty()
-                        && let Some(parse) = parse
-                    {
-                        let cte_columns = find_cte_columns_at_offset(parse, request.offset, t);
-                        for col in cte_columns {
-                            if prefix
-                                .as_ref()
-                                .is_none_or(|p| col.to_lowercase().starts_with(&p.to_lowercase()))
-                            {
-                                items.push(
-                                    CompletionItem::new(CompletionItemKind::Column, &col)
-                                        .with_data(crate::types::CompletionData::Column {
-                                            table: Some(t.to_string()),
-                                            name: col,
-                                            data_type: None,
-                                        }),
-                                );
-                            }
-                        }
-                    }
+                    let mut items = complete_scoped_columns(
+                        &bindings.relations,
+                        request.schema_provider,
+                        Some(t),
+                        &[],
+                        prefix.as_deref(),
+                    );
 
                     // Fallback: try tables in scope
-                    if items.is_empty() && !t.contains('.') {
-                        let tables =
-                            resolve_tables_in_scope(tables, request.source, request.offset);
+                    if items.is_empty()
+                        && !t.contains('.')
+                        && bindings.relations.columns(t).is_none()
+                    {
+                        let tables = tables_in_scope(tables);
                         if tables.len() == 1 {
-                            items = complete_columns(
+                            items = complete_scoped_columns(
+                                &bindings.relations,
                                 request.schema_provider,
                                 Some(&tables[0]),
                                 &[],
@@ -421,9 +434,14 @@ fn generate_completions(
                 }
                 None => {
                     // Unqualified - show all columns in scope
-                    let tables = resolve_tables_in_scope(tables, request.source, request.offset);
-                    let mut items =
-                        complete_columns(request.schema_provider, None, &tables, prefix.as_deref());
+                    let tables = tables_in_scope(tables);
+                    let mut items = complete_scoped_columns(
+                        &bindings.relations,
+                        request.schema_provider,
+                        None,
+                        &tables,
+                        prefix.as_deref(),
+                    );
 
                     // Add functions for expressions (jsonb_*, etc.)
                     items.extend(request.function_items(prefix.as_deref()));
@@ -450,7 +468,8 @@ fn generate_completions(
 
             // Suggest columns from both tables
             let prefix = get_prefix_at_offset(request.source, request.offset);
-            items.extend(complete_columns(
+            items.extend(complete_scoped_columns(
+                &bindings.relations,
                 request.schema_provider,
                 None,
                 &tables,
@@ -479,11 +498,12 @@ fn generate_completions(
 
         CompletionContext::WhereCondition { tables } => {
             let mut items = Vec::new();
-            let tables = resolve_tables_in_scope(tables, request.source, request.offset);
+            let tables = tables_in_scope(tables);
             let prefix = get_prefix_at_offset(request.source, request.offset);
 
             // Add columns from tables in scope
-            items.extend(complete_columns(
+            items.extend(complete_scoped_columns(
+                &bindings.relations,
                 request.schema_provider,
                 None,
                 &tables,
@@ -560,7 +580,7 @@ fn generate_completions(
             crate::generators::jsonb::complete_bound_jsonpath(
                 current_path,
                 request.schema_provider,
-                jsonpath_column,
+                bindings.jsonpath.as_ref(),
             )
         }
 
@@ -569,7 +589,7 @@ fn generate_completions(
             arg_index,
         } => {
             let mut items = Vec::new();
-            let tables = resolve_tables_in_scope(&[], request.source, request.offset);
+            let tables = tables_in_scope(&[]);
             let prefix = get_prefix_at_offset(request.source, request.offset);
 
             // Check if this is a JSONB function with special completion
@@ -578,7 +598,8 @@ fn generate_completions(
                     JsonbArgCompletion::JsonbColumn => {
                         // Suggest JSONB columns from tables in scope
                         items.extend(
-                            complete_columns(
+                            complete_scoped_columns(
+                                &bindings.relations,
                                 request.schema_provider,
                                 None,
                                 &tables,
@@ -594,7 +615,8 @@ fn generate_completions(
                         );
                         // If no JSONB-specific columns, show all columns
                         if items.is_empty() {
-                            items.extend(complete_columns(
+                            items.extend(complete_scoped_columns(
+                                &bindings.relations,
                                 request.schema_provider,
                                 None,
                                 &tables,
@@ -616,7 +638,8 @@ fn generate_completions(
                     }
                     JsonbArgCompletion::None => {
                         // Default to column/expression completion
-                        items.extend(complete_columns(
+                        items.extend(complete_scoped_columns(
+                            &bindings.relations,
                             request.schema_provider,
                             None,
                             &tables,
@@ -626,7 +649,8 @@ fn generate_completions(
                 }
             } else {
                 // Non-JSONB function: default to column/expression completion
-                items.extend(complete_columns(
+                items.extend(complete_scoped_columns(
+                    &bindings.relations,
                     request.schema_provider,
                     None,
                     &tables,
@@ -680,9 +704,10 @@ fn generate_completions(
             items.extend(crate::generators::keywords::window_clause_keywords());
 
             // Add columns from tables in scope for PARTITION BY / ORDER BY
-            let tables = resolve_tables_in_scope(tables, request.source, request.offset);
+            let tables = tables_in_scope(tables);
             let prefix = get_prefix_at_offset(request.source, request.offset);
-            items.extend(complete_columns(
+            items.extend(complete_scoped_columns(
+                &bindings.relations,
                 request.schema_provider,
                 None,
                 &tables,
@@ -694,11 +719,12 @@ fn generate_completions(
 
         CompletionContext::WindowPartition { tables } => {
             let mut items = Vec::new();
-            let tables = resolve_tables_in_scope(tables, request.source, request.offset);
+            let tables = tables_in_scope(tables);
             let prefix = get_prefix_at_offset(request.source, request.offset);
 
             // Add columns from tables in scope
-            items.extend(complete_columns(
+            items.extend(complete_scoped_columns(
+                &bindings.relations,
                 request.schema_provider,
                 None,
                 &tables,
@@ -731,14 +757,6 @@ fn generate_completions(
             complete_keywords(None, None)
         }
     }
-}
-
-fn resolve_tables_in_scope(tables: &[String], source: &str, offset: TextSize) -> Vec<String> {
-    if !tables.is_empty() {
-        return tables.to_vec();
-    }
-
-    extract_tables_from_text(source, offset)
 }
 
 #[derive(Clone, Debug)]

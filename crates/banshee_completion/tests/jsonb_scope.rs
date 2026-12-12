@@ -255,3 +255,13 @@ fn jsonpath_data_tracks_the_array_and_escapes_sql_and_json_quotes() {
         CompletionData::JsonbPath { base_column, path }
          if base_column == "doc" && path == &["names", "*", key]));
 }
+
+#[test]
+fn local_projections_do_not_borrow_a_catalog_tables_json_shape() {
+    assert!(fields_at_cursor(
+        "WITH patient AS (SELECT other AS resource FROM events) SELECT p.resource->'|' FROM patient p"
+    ).is_empty());
+    assert!(fields_at_cursor(
+        "SELECT patient.resource @? '$.|' FROM (SELECT other AS resource FROM events) AS patient"
+    ).is_empty());
+}
