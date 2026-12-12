@@ -713,6 +713,52 @@ mod tests {
     }
 
     #[test]
+    fn jsonpath_completion_prefers_snapshot_fields_to_generic_operations() -> anyhow::Result<()> {
+        use banshee_schema::{JsonbFieldShape, JsonbShape, JsonbType};
+        let mut snapshot = SchemaSnapshot::new("test", "public");
+        snapshot.tables.push(TableEntry {
+            schema: "public".into(),
+            name: "events".into(),
+            kind: TableKind::Table,
+            columns: vec![ColumnEntry {
+                name: "payload".into(),
+                data_type: "jsonb".into(),
+                nullable: false,
+                is_primary_key: false,
+                ordinal: 0,
+                jsonb: Some(JsonbShape {
+                    fields: vec![JsonbFieldShape {
+                        name: "event type".into(),
+                        ty: JsonbType::String,
+                        nested: None,
+                    }],
+                }),
+            }],
+        });
+        let config = BansheeConfig::from_toml("[completion]\nmax-items = 1")?;
+        let mut session = Session::new(
+            &ClientCapabilities::default(),
+            fixed_settings(config, Some(CachedSchemaProvider::new(snapshot))),
+        );
+        let uri: Uri = "sql-editor://local/test".parse()?;
+        let prefix = "SELECT '😀', e.payload @? '$.";
+        let sql = format!("{prefix}' FROM events AS e");
+        session.update_doc(uri.clone(), 1, LineIndex::new(sql))?;
+        let position = Position::new(0, prefix.encode_utf16().count() as u32);
+        let CompletionResponse::List(list) =
+            session.completions(session.doc(&uri).expect("analyzed document"), position)
+        else {
+            panic!("expected a limited completion list");
+        };
+        assert!(list.is_incomplete);
+        let field = &list.items[0];
+        assert_eq!(field.kind, Some(lsp_types::CompletionItemKind::PROPERTY));
+        assert_eq!(field.label, "event type");
+        assert_eq!(field.insert_text.as_deref(), Some("\"event type\""));
+        Ok(())
+    }
+
+    #[test]
     fn completion_reports_incomplete_lists_and_item_metadata() -> anyhow::Result<()> {
         let config = BansheeConfig::from_toml("[completion]\nkeywords = false\nmax-items = 1")?;
         let mut server = Session::new(&ClientCapabilities::default(), fixed_settings(config, None));

@@ -1,6 +1,9 @@
 //! JSONB path completion generator.
 
+mod member;
+
 use super::resolve_table_lookup;
+use crate::context::JsonPathColumn;
 use crate::providers::SchemaProvider;
 use crate::types::{
     CompletionData, CompletionItem, CompletionItemKind, JsonbField, JsonbFieldType, JsonbSchema,
@@ -42,60 +45,46 @@ pub fn complete_jsonb_paths(
         return Vec::new();
     };
 
-    let fields = schema.fields_at_path(path);
-
-    fields
+    schema
+        .fields_at_path(path)
         .into_iter()
-        .map(|field| {
-            let type_label = match field.field_type {
-                JsonbFieldType::Object => "object",
-                JsonbFieldType::Array => "array",
-                JsonbFieldType::String => "string",
-                JsonbFieldType::Number => "number",
-                JsonbFieldType::Boolean => "boolean",
-                JsonbFieldType::Null => "null",
-                JsonbFieldType::Unknown => "unknown",
-            }
-            .to_string();
-
-            let detail = format_semantic_hint(field)
-                .map(|semantic_hint| format!("{type_label} | {semantic_hint}"))
-                .unwrap_or(type_label);
-
-            let mut full_path = path.to_vec();
-            full_path.push(field.name.clone());
-
-            // Don't wrap in quotes - the user/editor controls the quoting context.
-            // If user is typing inside quotes (e.g., data->'nam|'), we just need the name.
-            // If outside quotes (e.g., data->|), the editor should handle insertion appropriately.
-            CompletionItem::new(CompletionItemKind::JsonbPath, &field.name)
-                .with_detail(detail)
-                .with_sort_key(format!("0_{}", field.name.to_lowercase()))
-                .with_documentation(field.description.clone().unwrap_or_default())
-                .with_data(CompletionData::JsonbPath {
-                    base_column: column.to_string(),
-                    path: full_path,
-                })
-        })
+        .map(|field| field_item(field, path, Some(column)))
         .collect()
 }
 
-/// Returns true if a JSONB key needs quoting (special chars or starts with digit).
-/// Note: For JSONB string keys, PostgreSQL always requires quotes.
-/// This function is useful for determining if extra escaping is needed.
-#[cfg(test)]
+fn field_item(field: &JsonbField, path: &[String], column: Option<&str>) -> CompletionItem {
+    let type_label = match field.field_type {
+        JsonbFieldType::Object => "object",
+        JsonbFieldType::Array => "array",
+        JsonbFieldType::String => "string",
+        JsonbFieldType::Number => "number",
+        JsonbFieldType::Boolean => "boolean",
+        JsonbFieldType::Null => "null",
+        JsonbFieldType::Unknown => "unknown",
+    };
+    let detail = format_semantic_hint(field)
+        .map(|hint| format!("{type_label} | {hint}"))
+        .unwrap_or_else(|| type_label.to_owned());
+    let mut item = CompletionItem::new(CompletionItemKind::JsonbPath, &field.name)
+        .with_detail(detail)
+        .with_sort_key(format!("0_{}", field.name.to_lowercase()))
+        .with_documentation(field.description.clone().unwrap_or_default());
+    if let Some(column) = column {
+        let mut full_path = path.to_vec();
+        full_path.push(field.name.clone());
+        item.data = CompletionData::JsonbPath {
+            base_column: column.to_string(),
+            path: full_path,
+        };
+    }
+    item
+}
+
+/// JSONPath member names outside this simple identifier subset are quoted.
 fn needs_quoting(key: &str) -> bool {
-    // Keys need quoting if they contain special characters or start with a digit
-    if key.is_empty() {
-        return true;
-    }
-
-    let first = key.chars().next().unwrap();
-    if first.is_ascii_digit() {
-        return true;
-    }
-
-    key.chars().any(|c| !c.is_ascii_alphanumeric() && c != '_')
+    key.is_empty()
+        || key.starts_with(|c: char| c.is_ascii_digit())
+        || key.chars().any(|c| !c.is_ascii_alphanumeric() && c != '_')
 }
 
 /// Generates JSONPath expression completion items.
@@ -110,11 +99,34 @@ pub fn complete_jsonpath_with_schema(
     current_path: &str,
     schema: Option<&JsonbSchema>,
 ) -> Vec<CompletionItem> {
+    jsonpath_items(current_path, schema, None)
+}
+
+pub(crate) fn complete_bound_jsonpath(
+    current_path: &str,
+    provider: Option<&dyn SchemaProvider>,
+    source: Option<&JsonPathColumn>,
+) -> Vec<CompletionItem> {
+    let (Some(provider), Some(source)) = (provider, source) else {
+        return complete_jsonpath(current_path);
+    };
+    let (schema, table) = resolve_table_lookup(provider, &source.table);
+    let shape = provider.jsonb_schema(schema.as_deref(), &table, &source.column);
+    jsonpath_items(current_path, shape.as_ref(), Some(&source.column))
+}
+
+fn jsonpath_items(
+    current_path: &str,
+    schema: Option<&JsonbSchema>,
+    column: Option<&str>,
+) -> Vec<CompletionItem> {
+    let fields = schema.and_then(|shape| member::complete(current_path, shape, column));
+    let mut parsed = parse_jsonpath_position(current_path);
+    if fields.is_some() {
+        parsed.context = JsonPathContext::MemberAccess;
+    }
+
     let mut items = Vec::new();
-
-    // Parse the current path to determine context
-    let parsed = parse_jsonpath_position(current_path);
-
     match parsed.context {
         JsonPathContext::Root => {
             // At the root - suggest common patterns
@@ -142,19 +154,19 @@ pub fn complete_jsonpath_with_schema(
             );
         }
         JsonPathContext::MemberAccess => {
-            // After a dot - suggest field names from schema
-            if let Some(schema) = schema {
-                let fields = schema.fields_at_path(&parsed.path);
-                for field in fields {
-                    items.push(create_jsonpath_field_item(field, &parsed.path));
+            items = fields.unwrap_or_default();
+            // The cursor follows a dot. Avoid inserting a second dot and keep
+            // concrete fields ahead of generic operations under a result limit.
+            for mut op in jsonpath_operations() {
+                if op.kind == CompletionItemKind::Function
+                    || matches!(op.label.as_str(), ".*" | ".**")
+                {
+                    op.label = op.label.trim_start_matches('.').to_owned();
+                    op.insert_text = None;
+                    op.sort_key = Some(format!("1_{}", op.label));
+                    items.push(op);
                 }
             }
-            // Also suggest wildcard
-            items.push(
-                CompletionItem::new(CompletionItemKind::Snippet, "*")
-                    .with_detail("Wildcard")
-                    .with_documentation("All members"),
-            );
         }
         JsonPathContext::ArrayAccess => {
             // Inside array access
@@ -182,38 +194,12 @@ pub fn complete_jsonpath_with_schema(
         }
         JsonPathContext::FilterPredicate => {
             // Inside filter predicate ?(@.
-            items.extend(complete_jsonpath_filter(&parsed.filter_path, schema));
+            items.extend(complete_jsonpath_filter(&parsed.filter_path, None));
         }
-        JsonPathContext::General => {
-            // General context - suggest common operations
-        }
+        JsonPathContext::General => items.extend(jsonpath_operations()),
     }
 
-    // Always suggest common operations
-    items.extend(jsonpath_operations());
-
     items
-}
-
-/// Creates a completion item for a JSONB field in JSONPath context.
-fn create_jsonpath_field_item(field: &JsonbField, current_path: &[String]) -> CompletionItem {
-    let type_label = match field.field_type {
-        JsonbFieldType::Object => "object",
-        JsonbFieldType::Array => "array",
-        JsonbFieldType::String => "string",
-        JsonbFieldType::Number => "number",
-        JsonbFieldType::Boolean => "boolean",
-        JsonbFieldType::Null => "null",
-        JsonbFieldType::Unknown => "unknown",
-    };
-
-    let mut full_path = current_path.to_vec();
-    full_path.push(field.name.clone());
-
-    CompletionItem::new(CompletionItemKind::JsonbPath, &field.name)
-        .with_detail(type_label.to_string())
-        .with_sort_key(format!("0_{}", field.name.to_lowercase()))
-        .with_documentation(field.description.clone().unwrap_or_default())
 }
 
 /// Context for JSONPath completion.
@@ -236,8 +222,6 @@ enum JsonPathContext {
 struct JsonPathPosition {
     /// Current context
     context: JsonPathContext,
-    /// Path segments traversed so far
-    path: Vec<String>,
     /// Path inside filter predicate (if applicable)
     filter_path: String,
 }
@@ -249,18 +233,7 @@ fn parse_jsonpath_position(path: &str) -> JsonPathPosition {
     if path.is_empty() || path == "$" {
         return JsonPathPosition {
             context: JsonPathContext::Root,
-            path: Vec::new(),
             filter_path: String::new(),
-        };
-    }
-
-    // Check for filter predicate context
-    if let Some(filter_start) = path.rfind("?(@") {
-        let filter_content = &path[filter_start + 3..];
-        return JsonPathPosition {
-            context: JsonPathContext::FilterPredicate,
-            path: extract_jsonpath_segments(path),
-            filter_path: filter_content.to_string(),
         };
     }
 
@@ -268,7 +241,6 @@ fn parse_jsonpath_position(path: &str) -> JsonPathPosition {
     if path.ends_with('[') {
         return JsonPathPosition {
             context: JsonPathContext::ArrayAccess,
-            path: extract_jsonpath_segments(path),
             filter_path: String::new(),
         };
     }
@@ -277,61 +249,23 @@ fn parse_jsonpath_position(path: &str) -> JsonPathPosition {
     if path.ends_with('.') {
         return JsonPathPosition {
             context: JsonPathContext::MemberAccess,
-            path: extract_jsonpath_segments(path),
             filter_path: String::new(),
+        };
+    }
+
+    if let Some((_, filter)) = path.rsplit_once("?(@")
+        && !filter.contains(')')
+    {
+        return JsonPathPosition {
+            context: JsonPathContext::FilterPredicate,
+            filter_path: filter.to_owned(),
         };
     }
 
     JsonPathPosition {
         context: JsonPathContext::General,
-        path: extract_jsonpath_segments(path),
         filter_path: String::new(),
     }
-}
-
-/// Extracts path segments from a JSONPath string.
-fn extract_jsonpath_segments(path: &str) -> Vec<String> {
-    let mut segments = Vec::new();
-    let mut current = String::new();
-    let mut in_brackets = false;
-
-    for c in path.chars() {
-        match c {
-            '$' => continue,
-            '.' if !in_brackets => {
-                if !current.is_empty() {
-                    segments.push(current.clone());
-                    current.clear();
-                }
-            }
-            '[' => {
-                if !current.is_empty() {
-                    segments.push(current.clone());
-                    current.clear();
-                }
-                in_brackets = true;
-            }
-            ']' => {
-                if !current.is_empty() {
-                    segments.push(current.clone());
-                    current.clear();
-                }
-                in_brackets = false;
-            }
-            '?' | '@' | '(' | ')' => {
-                // Skip filter syntax characters
-            }
-            _ => {
-                current.push(c);
-            }
-        }
-    }
-
-    if !current.is_empty() {
-        segments.push(current);
-    }
-
-    segments
 }
 
 /// Generates completions for filter predicates inside ?(@.
@@ -350,7 +284,7 @@ pub fn complete_jsonpath_filter(
                     JsonbFieldType::String => " == \"value\"",
                     JsonbFieldType::Number => " == 0",
                     JsonbFieldType::Boolean => " == true",
-                    _ => ".exists()",
+                    _ => " != null",
                 };
 
                 items.push(
@@ -412,9 +346,6 @@ fn jsonpath_filter_operators() -> Vec<CompletionItem> {
             .with_detail("Prefix match")
             .with_insert_text("starts with \"prefix\"")
             .with_documentation("Check if string starts with prefix"),
-        CompletionItem::new(CompletionItemKind::Function, ".exists()")
-            .with_detail("Key exists")
-            .with_documentation("Check if key exists"),
         CompletionItem::new(CompletionItemKind::Function, ".type()")
             .with_detail("Type check")
             .with_insert_text(".type() == \"string\"")
@@ -442,7 +373,7 @@ fn jsonpath_operations() -> Vec<CompletionItem> {
         CompletionItem::new(CompletionItemKind::Snippet, "[*]")
             .with_detail("Wildcard array")
             .with_insert_text("[*]"),
-        CompletionItem::new(CompletionItemKind::Snippet, "..")
+        CompletionItem::new(CompletionItemKind::Snippet, ".**")
             .with_detail("Recursive descent")
             .with_documentation("Search all descendants"),
         // Filter
@@ -744,7 +675,9 @@ mod tests {
         assert!(items.iter().any(|i| i.label == "$"));
 
         let items = complete_jsonpath("$.");
-        assert!(!items.is_empty());
+        assert!(items.iter().any(|item| item.label == "**"));
+        assert!(items.iter().any(|item| item.label == "size()"));
+        assert!(items.iter().all(|item| !item.label.starts_with('.')));
 
         let items = complete_jsonpath("$[");
         assert!(items.iter().any(|i| i.label == "*]"));
@@ -818,18 +751,6 @@ mod tests {
 
         let pos = parse_jsonpath_position("$.items[*]?(@");
         assert_eq!(pos.context, JsonPathContext::FilterPredicate);
-    }
-
-    #[test]
-    fn test_extract_jsonpath_segments() {
-        let segments = extract_jsonpath_segments("$.name.first");
-        assert_eq!(segments, vec!["name", "first"]);
-
-        let segments = extract_jsonpath_segments("$.items[0].value");
-        assert_eq!(segments, vec!["items", "0", "value"]);
-
-        let segments = extract_jsonpath_segments("$[*]");
-        assert_eq!(segments, vec!["*"]);
     }
 
     #[test]

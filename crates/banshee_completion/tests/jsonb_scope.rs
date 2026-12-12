@@ -181,3 +181,77 @@ fn quoted_aliases_and_unicode_cursor_offsets_are_preserved() {
         ["active"]
     );
 }
+
+#[test]
+fn jsonpath_operators_use_the_cursor_and_the_qualified_base() {
+    for sql in [
+        "SELECT p.resource @? '$.name[*].fa|x' FROM clinical.patient p",
+        "SELECT p.resource @@ '$.name[0].fa| == \"Meyer\"' FROM clinical.patient p",
+        "SELECT * FROM clinical.patient p WHERE p.resource @? '$.name[last].fa|",
+        "SELECT * FROM clinical.patient p WHERE resource @? 'strict $.name[*] ? (@.fa|)'",
+        r#"SELECT "P".resource @? '$."name"[*].fa|' FROM clinical.observation o JOIN clinical.patient "P" ON o.id = "P".id"#,
+    ] {
+        assert_eq!(fields_at_cursor(sql), ["family"], "{sql}");
+    }
+    assert_eq!(
+        fields_at_cursor("SELECT p.resource @? '$.name[*].|' FROM clinical.patient p"),
+        ["family", "given"]
+    );
+}
+
+#[test]
+fn jsonpath_functions_use_only_the_second_argument_and_accept_incomplete_sql() {
+    for sql in [
+        "SELECT jsonb_path_query(p.resource, '$.name[*].fa|') FROM clinical.patient p",
+        "SELECT jsonb_path_query_first_tz(resource, 'lax $.name[0].fa|') FROM clinical.patient",
+        "SELECT * FROM clinical.patient p WHERE pg_catalog.JSONB_PATH_EXISTS(p.resource, '$.name[*].fa|",
+        "SELECT jsonb_path_match(resource, /* path */ '$.name[*].fa|', '{}') FROM clinical.patient",
+    ] {
+        assert_eq!(fields_at_cursor(sql), ["family"], "{sql}");
+    }
+}
+
+#[test]
+fn unrelated_strings_and_ambiguous_bases_do_not_offer_schema_fields() {
+    for sql in [
+        "SELECT resource @? '$.|' FROM clinical.patient p JOIN clinical.observation o ON o.id = p.id",
+        "SELECT jsonb_path_query(resource, '$.name', '$.|') FROM clinical.patient",
+        "SELECT custom.jsonb_path_query(resource, '$.|') FROM clinical.patient",
+        "SELECT other(resource, '$.|') FROM clinical.patient",
+        "SELECT jsonb_path_exists(f(resource), '$.|') FROM clinical.patient",
+        "SELECT p.resource @? '$.name'| FROM clinical.patient p",
+        "SELECT p.resource @? '$.name[*] ? (@.family == \"a.b|\")' FROM clinical.patient p",
+        "SELECT p.resource @? '$.name[*].size().|' FROM clinical.patient p",
+    ] {
+        assert!(fields_at_cursor(sql).is_empty(), "{sql}");
+    }
+}
+
+#[test]
+fn jsonpath_data_tracks_the_array_and_escapes_sql_and_json_quotes() {
+    use banshee_completion::{CompletionContext, CompletionData};
+    let key = "author's \"family\"";
+    let element = JsonbSchema::new()
+        .with_field(JsonbField::new(key, JsonbFieldType::String).with_description("Display name"));
+    let shape = JsonbSchema::new()
+        .with_field(JsonbField::new("names", JsonbFieldType::Array).with_nested(element));
+    let provider = MemorySchemaProvider::new().add_jsonb_schema(None, "people", "doc", shape);
+    let sql = "SELECT * FROM people WHERE doc @? '$.names[*].au";
+    let result = complete(
+        CompletionRequest::new(sql, (sql.len() as u32).into())
+            .with_schema_provider(&provider)
+            .with_limit(1),
+    );
+    assert!(matches!(result.context,
+        CompletionContext::JsonPath { current_path } if current_path == "$.names[*].au"));
+    let item = &result.items[0];
+    assert_eq!(item.label, key);
+    assert_eq!(item.documentation.as_deref(), Some("Display name"));
+    assert_eq!(
+        item.insert_text.as_deref(),
+        Some(r#""author''s \"family\"""#)
+    );
+    assert!(matches!(&item.data,
+        CompletionData::JsonbPath { base_column, path }
+         if base_column == "doc" && path == &["names", "*", key]));
+}

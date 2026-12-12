@@ -47,7 +47,7 @@ fn cursor_in_jsonb_key(source: &str, offset: usize) -> bool {
     before[op_idx..].matches('\'').count() % 2 == 1
 }
 
-use crate::context::{detect_context, find_cte_columns_at_offset};
+use crate::context::{JsonPathColumn, detect_bound_context, find_cte_columns_at_offset};
 use crate::generators::{
     JsonbArgCompletion, complete_columns, complete_functions, complete_jsonb_paths,
     complete_jsonpath, complete_keywords, complete_tables, get_jsonb_arg_completion,
@@ -179,16 +179,16 @@ pub fn complete(request: CompletionRequest<'_>) -> CompletionResult {
     let parse = request.parse.or(owned_parse.as_ref());
 
     // Detect the completion context
-    let mut context = match parse {
-        Some(parse) => detect_context(parse, request.offset),
-        None => detect_context_from_text(request.source, request.offset),
+    let (mut context, jsonpath_column) = match parse {
+        Some(parse) => detect_bound_context(parse, request.offset),
+        None => (CompletionContext::Unknown, None),
     };
 
     if matches!(context, CompletionContext::Unknown) {
         context = detect_context_from_text(request.source, request.offset);
     }
 
-    let mut items = generate_completions(&context, &request, parse);
+    let mut items = generate_completions(&context, &request, parse, jsonpath_column.as_ref());
     items.retain(|item| match item.kind {
         CompletionItemKind::Keyword => request.keywords,
         CompletionItemKind::Function => request.functions,
@@ -316,6 +316,7 @@ fn generate_completions(
     context: &CompletionContext,
     request: &CompletionRequest<'_>,
     parse: Option<&Parse>,
+    jsonpath_column: Option<&JsonPathColumn>,
 ) -> Vec<CompletionItem> {
     match context {
         CompletionContext::Statement => {
@@ -555,7 +556,13 @@ fn generate_completions(
             items
         }
 
-        CompletionContext::JsonPath { current_path } => complete_jsonpath(current_path),
+        CompletionContext::JsonPath { current_path } => {
+            crate::generators::jsonb::complete_bound_jsonpath(
+                current_path,
+                request.schema_provider,
+                jsonpath_column,
+            )
+        }
 
         CompletionContext::FunctionArg {
             function,

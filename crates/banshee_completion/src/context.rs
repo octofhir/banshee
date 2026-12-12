@@ -10,22 +10,39 @@ use text_size::TextSize;
 
 use crate::types::CompletionContext;
 
+mod jsonpath;
+pub(crate) use jsonpath::JsonPathColumn;
+
 /// Detects the completion context at a given offset in the source.
 pub fn detect_context(parse: &Parse, offset: TextSize) -> CompletionContext {
+    detect_bound_context(parse, offset).0
+}
+
+pub(crate) fn detect_bound_context(
+    parse: &Parse,
+    offset: TextSize,
+) -> (CompletionContext, Option<JsonPathColumn>) {
     let root = parse.syntax();
 
     // Find the token at or before the offset
     let token = find_token_at_offset(&root, offset);
+    if let Some(context) = token
+        .as_ref()
+        .and_then(|token| jsonpath::detect(token, offset))
+    {
+        return context;
+    }
 
     // Find the node containing the offset
     let node = find_node_at_offset(&root, offset);
 
-    match (token.as_ref(), node.as_ref()) {
+    let context = match (token.as_ref(), node.as_ref()) {
         (Some(token), Some(node)) => detect_context_from_token_and_node(token, node, offset),
         (Some(token), None) => detect_context_from_token(token, offset),
         (None, Some(node)) => detect_context_from_node(node, offset),
         (None, None) => detect_statement_start(&root, offset),
-    }
+    };
+    (context, None)
 }
 
 /// Finds the token at or immediately before the given offset.
@@ -154,6 +171,10 @@ fn detect_jsonb_context(
     node: &SyntaxNode,
     offset: TextSize,
 ) -> Option<CompletionContext> {
+    // The cursor may already be past the closing JSONPath quote.
+    if token.parent().kind() == SyntaxKind::JSONPATH_CONTENT {
+        return None;
+    }
     // An unclosed string can be an ERROR sibling of the expression. Recover
     // only when the immediately preceding significant token is a key accessor.
     let unfinished = if token.kind() == SyntaxKind::ERROR && token.text().starts_with('\'') {
@@ -180,7 +201,16 @@ fn detect_jsonb_context(
         // With no literal yet, the last completed segment belongs to the parent.
         path.push(String::new());
     }
-    let table = match qualifier {
+    let table = jsonb_table(node, qualifier);
+    Some(CompletionContext::JsonbField {
+        table,
+        column,
+        path,
+    })
+}
+
+fn jsonb_table(node: &SyntaxNode, qualifier: Option<String>) -> Option<String> {
+    match qualifier {
         Some(name) => Some(resolve_table_qualifier(node, &name)),
         None => nearest_statement_scope(node).and_then(|statement| {
             match scoped_table_refs(&statement).as_slice() {
@@ -188,12 +218,7 @@ fn detect_jsonb_context(
                 _ => None,
             }
         }),
-    };
-    Some(CompletionContext::JsonbField {
-        table,
-        column,
-        path,
-    })
+    }
 }
 
 /// Extracts a qualified column name from a COLUMN_REF node.

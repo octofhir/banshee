@@ -63,3 +63,8 @@ including virtual documents with no local file. It can share an in-memory
 schema provider between a client's documents through `DocumentSettings`.
 Provide a `CachedSchemaProvider` or implement `DocumentSchema` through the
 analysis, completion, and function provider traits.
+
+For [JSONPath suggestions](/banshee/reference/library/#jsonpath-in-operators-and-functions),
+include the column's JSONB shape in the provider or snapshot. Typing a dot
+in `payload @? '$.'` offers known keys as LSP properties. The server
+prioritizes these keys over generic methods when the result limit is small.

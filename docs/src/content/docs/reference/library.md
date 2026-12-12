@@ -68,6 +68,28 @@ only when the current statement has a single relation. The alias and cursor
 handling described here requires a build from the current checkout.
 [See the tested Rust example](https://github.com/octofhir/banshee/blob/main/crates/banshee_completion/src/complete.rs).
 
+### JSONPath in operators and functions
+
+The same provider can complete a path inside an ordinary SQL string. In both
+queries, place the cursor after `fa` to request the `family` key.
+
+```sql
+SELECT p.id FROM clinical.patient AS p WHERE p.resource @? '$.name[*].fa';
+SELECT jsonb_path_query(p.resource, '$.name[0].fa') FROM clinical.patient AS p;
+```
+
+The engine binds a direct column on the left of `@?` or `@@`, or in the first
+argument of a built-in `jsonb_path_*` call. It follows member names, array
+indices, `[*]`, `[last]` and a simple filter such as `$.name[*] ? (@.fa`.
+For the first query, `CompletionData::JsonbPath` returns `resource` as the
+base column and `["name", "*", "family"]` as the path.
+
+Use the item's `insert_text` when present. For example, a key named
+`event type` needs double quotes in JSONPath. More complex expressions,
+including computed base values and recursive descent, may only receive
+syntax suggestions. This completion is available in the current checkout.
+[PostgreSQL JSON functions and operators](https://www.postgresql.org/docs/current/functions-json.html)
+
 ## Serialize completions in an embedded host
 
 With the optional `serde` feature on `banshee_completion`, the host can

@@ -291,7 +291,12 @@ pub fn get_jsonb_arg_completion(function: &str, arg_index: usize) -> Option<Json
         | "jsonb_path_match"
         | "jsonb_path_query"
         | "jsonb_path_query_array"
-        | "jsonb_path_query_first" => match arg_index {
+        | "jsonb_path_query_first"
+        | "jsonb_path_exists_tz"
+        | "jsonb_path_match_tz"
+        | "jsonb_path_query_tz"
+        | "jsonb_path_query_array_tz"
+        | "jsonb_path_query_first_tz" => match arg_index {
             0 => Some(JsonbArgCompletion::JsonbColumn),
             1 => Some(JsonbArgCompletion::JsonPath),
             _ => Some(JsonbArgCompletion::None),
