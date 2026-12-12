@@ -30,10 +30,10 @@ Inputs are files, directories (walked for `*.sql`), or stdin (`-`).
   is printed or files are rewritten. `--stdin-filename PATH` supplies the path
   for configuration discovery and diagnostics when reading stdin.
 - **`lint`** — report findings. `--format` selects `human` / `json` / `github`
-  (PR annotations) / `sarif` (code scanning); `--statistics` prints a per-rule
-  count breakdown. `--breaking` runs the full pack but fails only on
-  backward-incompatible changes (raised to errors); other findings stay
-  advisory — the migration gate in one run; see
+  (PR annotations) / `sarif` (code scanning). The [JSON format](/banshee/guides/offline-review/)
+  emits one object per input file on a separate line. `--statistics` prints a
+  per-rule count breakdown in human mode. `--breaking` raises incompatible
+  changes to errors and fails on any error, including syntax errors. See
   [backward-compatible migrations](/banshee/guides/backward-compatible-migrations/).
 - **`fix`** — apply capitalization fixes. `--unsafe-fixes` includes rewrites
   that can change behavior, and `--diff` previews the selected fixes.

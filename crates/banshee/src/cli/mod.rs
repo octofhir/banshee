@@ -97,7 +97,7 @@ enum Command {
 pub enum ReportFormat {
     /// Colored, human-readable output.
     Human,
-    /// One JSON object per run.
+    /// One JSON object per input file, one per line.
     Json,
     /// GitHub Actions workflow annotations.
     Github,

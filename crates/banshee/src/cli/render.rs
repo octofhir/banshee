@@ -88,7 +88,12 @@ pub fn render(origin: &str, source: &str, diagnostics: &[Diagnostic], color: boo
 
         let fix_text;
         if let Some(fix) = diag.fixes.first() {
-            fix_text = format!("{} — run `banshee fix`", fix.title);
+            let preview = if banshee_config::fixes::is_safe_fix(diag.code) {
+                "banshee fix --diff"
+            } else {
+                "banshee fix --diff --unsafe-fixes"
+            };
+            fix_text = format!("{} — preview with `{preview}`", fix.title);
             message = message.element(Level::NOTE.message(fix_text.as_str()));
         }
 

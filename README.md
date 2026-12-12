@@ -63,6 +63,10 @@ leave it off and the binary stays async-free, using a cached schema if present.
 
 ## CLI
 
+[Offline SQL review for coding agents](docs/src/content/docs/guides/offline-review.md)
+shows how to identify fixes that need review, complete unfinished queries and
+compare migration warnings with Postgres Language Server.
+
 ```
 banshee format [--write|--check] [files…|-]
 banshee lint   [--format human|json|github|sarif] [--statistics] [--breaking] [files…|-]

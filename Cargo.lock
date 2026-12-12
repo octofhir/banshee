@@ -143,6 +143,8 @@ dependencies = [
  "criterion",
  "globset",
  "rayon",
+ "serde",
+ "serde_json",
  "sqlparser",
  "tempfile",
  "text-size",

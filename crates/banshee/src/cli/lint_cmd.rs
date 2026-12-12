@@ -3,10 +3,11 @@
 use std::path::PathBuf;
 
 use anyhow::Result;
-use banshee_config::SeverityLevel;
+use banshee_config::{SeverityLevel, fixes::is_safe_fix};
 use banshee_hir::{BREAKING, Diagnostic, Severity};
 use clap::Args;
 use rayon::prelude::*;
+use serde::Serialize;
 
 use super::io::{self, InputFile, gather_inputs, line_col};
 use super::{Cli, ReportFormat, exit};
@@ -205,36 +206,65 @@ fn report_github(input: &InputFile, diags: &[Diagnostic]) {
     }
 }
 
-fn report_json(input: &InputFile, diags: &[Diagnostic]) {
-    // Hand-rolled JSON to avoid imposing serde on the diagnostic types.
-    let items: Vec<String> = diags
-        .iter()
-        .map(|d| {
-            let (line, col) = d
-                .range
-                .map(|r| line_col(&input.text, u32::from(r.start())))
-                .unwrap_or((1, 1));
-            format!(
-                r#"{{"code":{},"severity":"{}","line":{},"col":{},"message":{},"fixable":{}}}"#,
-                json_str(d.code.map(|c| c.as_str())),
-                severity_label(d.severity),
-                line,
-                col,
-                io::json_escape(&d.message),
-                !d.fixes.is_empty()
-            )
-        })
-        .collect();
-    println!(
-        r#"{{"file":{},"diagnostics":[{}]}}"#,
-        io::json_escape(&input.label),
-        items.join(",")
-    );
+#[derive(Serialize)]
+struct FileReport<'a> {
+    file: &'a str,
+    diagnostics: Vec<JsonDiagnostic<'a>>,
 }
 
-fn json_str(s: Option<&str>) -> String {
-    match s {
-        Some(s) => io::json_escape(s),
-        None => "null".to_string(),
-    }
+#[derive(Serialize)]
+struct JsonDiagnostic<'a> {
+    code: Option<&'static str>,
+    severity: &'static str,
+    line: usize,
+    col: usize,
+    message: &'a str,
+    fixable: bool,
+    help: Option<&'a str>,
+    byte_range: Option<std::ops::Range<u32>>,
+    fix: Option<JsonFix<'a>>,
+}
+
+#[derive(Serialize)]
+struct JsonFix<'a> {
+    title: &'a str,
+    requires_unsafe_fixes: bool,
+}
+
+fn report_json(input: &InputFile, diags: &[Diagnostic]) {
+    let diagnostics = diags
+        .iter()
+        .map(|d| {
+            let byte_range = d.range.map(|r| u32::from(r.start())..u32::from(r.end()));
+            let (line, col) = byte_range
+                .as_ref()
+                .map(|r| line_col(&input.text, r.start))
+                .unwrap_or((1, 1));
+            // The CLI chooses the first fix for a diagnostic, subject to the same
+            // opt-in and whole-file validation as `banshee fix`.
+            let fix = d.fixes.first().map(|f| JsonFix {
+                title: &f.title,
+                requires_unsafe_fixes: !is_safe_fix(d.code),
+            });
+            JsonDiagnostic {
+                code: d.code.map(|c| c.as_str()),
+                severity: severity_label(d.severity),
+                line,
+                col,
+                message: &d.message,
+                fixable: fix.is_some(),
+                help: d.help.as_deref(),
+                byte_range,
+                fix,
+            }
+        })
+        .collect();
+    let report = FileReport {
+        file: &input.label,
+        diagnostics,
+    };
+    println!(
+        "{}",
+        serde_json::to_string(&report).expect("lint report is JSON serializable")
+    );
 }

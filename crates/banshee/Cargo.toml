@@ -74,6 +74,8 @@ cli = [
     "dep:annotate-snippets",
     "dep:text-size",
     "dep:rayon",
+    "dep:serde",
+    "dep:serde_json",
     "dep:globset",
 ]
 # Live database introspection for `banshee lsp` and schema-aware linting. Pulls in
@@ -96,6 +98,8 @@ anyhow = { workspace = true, optional = true }
 annotate-snippets = { version = "0.12.17", optional = true }
 text-size = { workspace = true, optional = true }
 rayon = { version = "1", optional = true }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
 globset = { version = "0.4", optional = true }
 tokio = { version = "1", features = ["rt-multi-thread"], optional = true }
 
