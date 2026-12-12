@@ -47,7 +47,7 @@ use lsp_types::{
 };
 use text_size::{TextRange, TextSize};
 
-use actions::ActionSupport;
+use actions::ClientSupport;
 use convert::LineIndex;
 
 /// Schema data used for analysis, completion, and signature help.
@@ -251,7 +251,7 @@ impl DocEntry {
 pub struct Session {
     settings_for: SettingsResolver,
     docs: HashMap<Uri, OpenDocument>,
-    actions: ActionSupport,
+    support: ClientSupport,
 }
 
 impl Session {
@@ -271,7 +271,7 @@ impl Session {
         Self {
             settings_for: Box::new(resolve),
             docs: HashMap::new(),
-            actions: ActionSupport::from_client(capabilities),
+            support: ClientSupport::from_client(capabilities),
         }
     }
 
@@ -394,7 +394,13 @@ impl Session {
                     .analysis
                     .diagnostics
                     .iter()
-                    .map(|d| convert::diagnostic(&entry.index, d))
+                    .map(|d| {
+                        convert::diagnostic(
+                            &entry.index,
+                            d,
+                            self.support.related_information.then_some(&uri),
+                        )
+                    })
                     .collect()
             }),
             Err(error) => {
@@ -487,7 +493,7 @@ impl Session {
     fn on_code_action(&self, id: RequestId, params: CodeActionParams) -> Response {
         let actions = self
             .doc(&params.text_document.uri)
-            .map(|entry| actions::code_actions(entry, &params, &self.actions))
+            .map(|entry| actions::code_actions(entry, &params, &self.support))
             .unwrap_or_default();
         Response::new_ok(id, actions)
     }
@@ -761,7 +767,7 @@ mod tests {
             .iter()
             .find(|diagnostic| diagnostic.range == Some(from))
             .expect("FROM linted at its original position");
-        let published = convert::diagnostic(&entry.index, diagnostic);
+        let published = convert::diagnostic(&entry.index, diagnostic, None);
         assert_eq!(
             published.severity,
             Some(lsp_types::DiagnosticSeverity::INFORMATION)
@@ -837,6 +843,47 @@ mod tests {
         assert!(entry.templated.is_none());
         assert!(!entry.format_edits(None).is_empty());
         assert!(entry.native_parse.get().is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn related_locations_use_the_client_uri_and_source_utf16_columns() -> anyhow::Result<()> {
+        let uri: Uri = "sql-editor://host/query/42".parse()?;
+        let prefix = "BEGIN; SELECT :customer_identifier, '😀'; ";
+        let ddl = "ALTER TABLE t ADD COLUMN x INT";
+        let source = format!("{prefix}{ddl};\r\nSELECT 1; COMMIT;");
+        for enabled in [true, false] {
+            let caps = serde_json::from_value(json!({
+                "textDocument": {"publishDiagnostics": {"relatedInformation": enabled}}
+            }))?;
+            let config = BansheeConfig::from_toml("[templater]\nstyle = \"colon\"")?;
+            let mut server = Session::new(&caps, fixed_settings(config, None));
+            let published = server
+                .sync_doc(uri.clone(), 1, LineIndex::new(source.clone()))
+                .extract::<PublishDiagnosticsParams>(PublishDiagnostics::METHOD)?;
+            let lock = published
+                .diagnostics
+                .iter()
+                .find(|d| d.code == Some(lsp_types::NumberOrString::String("MG31".into())))
+                .expect("warning for extra work while holding a lock");
+            assert_eq!(lock.range.start, Position::new(1, 0));
+            if enabled {
+                let related = lock.related_information.as_ref().expect("DDL location");
+                assert_eq!(related.len(), 1);
+                assert_eq!(related[0].location.uri, uri);
+                assert_eq!(related[0].message, "lock-taking DDL");
+                let start = prefix.encode_utf16().count() as u32;
+                assert_eq!(
+                    related[0].location.range,
+                    lsp_types::Range::new(
+                        Position::new(0, start),
+                        Position::new(0, start + ddl.len() as u32)
+                    )
+                );
+            } else {
+                assert!(lock.related_information.is_none());
+            }
+        }
         Ok(())
     }
 

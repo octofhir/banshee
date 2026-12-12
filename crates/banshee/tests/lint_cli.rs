@@ -38,6 +38,7 @@ fn json_reports_utf8_ranges_and_the_fix_opt_in_policy_per_file() {
         keyword["byte_range"],
         serde_json::json!({"start":start,"end":start+6})
     );
+    assert_eq!(keyword["related"], serde_json::json!([]));
     assert_eq!(keyword["line"], 1);
     assert_eq!(keyword["col"], source[..start].chars().count() + 1);
     assert_eq!(keyword["fix"]["requires_unsafe_fixes"], false);
@@ -76,10 +77,10 @@ fn human_diagnostics_point_to_the_right_preview_command() {
 #[test]
 fn lock_warning_is_advisory_in_breaking_mode_and_can_be_excluded() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
-    std::fs::write(
-        dir.path().join("migration.sql"),
-        "BEGIN; ALTER TABLE t ADD COLUMN x int; SELECT 1; COMMIT;",
-    )?;
+    let prefix = "BEGIN; /* 😀 */ ";
+    let ddl = "ALTER TABLE t ADD COLUMN x int";
+    let source = format!("{prefix}{ddl};\r\nSELECT 1; COMMIT;");
+    std::fs::write(dir.path().join("migration.sql"), &source)?;
     let run = || -> anyhow::Result<Vec<Value>> {
         let output = Command::new(env!("CARGO_BIN_EXE_banshee"))
             .current_dir(dir.path())
@@ -93,6 +94,43 @@ fn lock_warning_is_advisory_in_breaking_mode_and_can_be_excluded() -> anyhow::Re
     let lock = findings.iter().find(|d| d["code"] == "MG31").unwrap();
     assert_eq!(lock["severity"], "warning");
     assert!(lock["help"].is_string());
+    assert_eq!(
+        lock["related"],
+        serde_json::json!([{
+            "message": "lock-taking DDL",
+            "byte_range": {"start": prefix.len(), "end": prefix.len() + ddl.len()}
+        }])
+    );
+
+    let output = Command::new(env!("CARGO_BIN_EXE_banshee"))
+        .current_dir(dir.path())
+        .args(["lint", "--breaking", "--format", "sarif", "migration.sql"])
+        .output()?;
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout)?;
+    let run_info = &report["runs"][0];
+    assert_eq!(run_info["columnKind"], "unicodeCodePoints");
+    let result = run_info["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["ruleId"] == "MG31")
+        .unwrap();
+    assert_eq!(
+        result["locations"][0]["physicalLocation"]["region"]["startLine"],
+        2
+    );
+    let start = prefix.chars().count() + 1;
+    assert_eq!(
+        result["relatedLocations"],
+        serde_json::json!([{
+            "message": {"text": "lock-taking DDL"},
+            "physicalLocation": {
+                "artifactLocation": {"uri": "migration.sql"},
+                "region": {"startLine": 1, "startColumn": start, "endLine": 1, "endColumn": start + ddl.len()},
+            }
+        }])
+    );
     std::fs::write(
         dir.path().join("banshee.toml"),
         "[lint]\nexclude = [\"MG31\"]\n",

@@ -8,8 +8,9 @@ use anyhow::Context;
 use banshee_completion::{CompletionItem as SqlCompletionItem, CompletionItemKind as SqlKind};
 use banshee_hir::{Diagnostic as HirDiagnostic, Severity, TextEdit as HirEdit};
 use lsp_types::{
-    CompletionItem, CompletionItemKind, Diagnostic as LspDiagnostic, DiagnosticSeverity,
-    Documentation, NumberOrString, Position, Range, TextDocumentContentChangeEvent,
+    CompletionItem, CompletionItemKind, Diagnostic as LspDiagnostic, DiagnosticRelatedInformation,
+    DiagnosticSeverity, Documentation, Location, NumberOrString, Position, Range,
+    TextDocumentContentChangeEvent, Uri,
 };
 use text_size::TextRange;
 
@@ -213,7 +214,24 @@ fn severity(s: Severity) -> DiagnosticSeverity {
 
 /// Converts a banshee diagnostic to its LSP form. Diagnostics without a range are
 /// anchored at the document start.
-pub fn diagnostic(index: &LineIndex, d: &HirDiagnostic) -> LspDiagnostic {
+pub fn diagnostic(
+    index: &LineIndex,
+    d: &HirDiagnostic,
+    related_uri: Option<&Uri>,
+) -> LspDiagnostic {
+    let related_information = related_uri.and_then(|uri| {
+        let items: Vec<_> = d
+            .related
+            .iter()
+            .filter_map(|info| {
+                Some(DiagnosticRelatedInformation {
+                    location: Location::new(uri.clone(), index.range(info.range?)),
+                    message: info.message.clone(),
+                })
+            })
+            .collect();
+        (!items.is_empty()).then_some(items)
+    });
     let range = d.range.map(|r| index.range(r)).unwrap_or_default();
     let message = match &d.help {
         Some(help) => format!("{}\nhelp: {help}", d.message),
@@ -227,6 +245,7 @@ pub fn diagnostic(index: &LineIndex, d: &HirDiagnostic) -> LspDiagnostic {
             .map(|c| NumberOrString::String(c.as_str().to_string())),
         source: Some("banshee".to_string()),
         message,
+        related_information,
         ..Default::default()
     }
 }

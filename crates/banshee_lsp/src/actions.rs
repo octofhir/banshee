@@ -15,12 +15,13 @@ use serde::{Deserialize, Serialize};
 use crate::{DocEntry, Session, convert};
 
 #[derive(Default)]
-pub(crate) struct ActionSupport {
+pub(crate) struct ClientSupport {
     versioned_edits: bool,
     resolve_edits: bool,
+    pub(crate) related_information: bool,
 }
 
-impl ActionSupport {
+impl ClientSupport {
     pub(crate) fn from_client(capabilities: &ClientCapabilities) -> Self {
         let versioned_edits = capabilities
             .workspace
@@ -40,6 +41,11 @@ impl ActionSupport {
         Self {
             versioned_edits,
             resolve_edits,
+            related_information: capabilities
+                .text_document
+                .as_ref()
+                .and_then(|document| document.publish_diagnostics.as_ref())
+                .is_some_and(|diagnostics| diagnostics.related_information == Some(true)),
         }
     }
 }
@@ -55,7 +61,7 @@ struct FixData {
 pub(crate) fn code_actions(
     entry: &DocEntry,
     params: &CodeActionParams,
-    support: &ActionSupport,
+    support: &ClientSupport,
 ) -> Vec<CodeActionOrCommand> {
     if params.context.only.as_ref().is_some_and(|kinds| {
         !kinds
@@ -83,7 +89,11 @@ pub(crate) fn code_actions(
                     format!("{} (may change SQL behavior)", fix.title)
                 },
                 kind: Some(CodeActionKind::QUICKFIX),
-                diagnostics: Some(vec![convert::diagnostic(&entry.index, diag)]),
+                diagnostics: Some(vec![convert::diagnostic(
+                    &entry.index,
+                    diag,
+                    support.related_information.then_some(uri),
+                )]),
                 ..Default::default()
             };
             if support.resolve_edits {
@@ -142,7 +152,7 @@ pub(crate) fn resolve(
             entry,
             fix,
             is_safe_fix(diagnostic.code),
-            &server.actions,
+            &server.support,
         )
         .ok_or_else(|| {
             (
@@ -159,7 +169,7 @@ fn checked_edit(
     entry: &DocEntry,
     fix: &Fix,
     safe: bool,
-    support: &ActionSupport,
+    support: &ClientSupport,
 ) -> Option<WorkspaceEdit> {
     let source = entry.index.text();
     let output = apply_fixes(source, std::iter::once(fix))?;
@@ -218,9 +228,10 @@ mod tests {
         Session {
             settings_for: crate::fixed_settings(BansheeConfig::default(), None),
             docs: HashMap::new(),
-            actions: ActionSupport {
+            support: ClientSupport {
                 versioned_edits: true,
                 resolve_edits: true,
+                related_information: true,
             },
         }
     }
@@ -245,7 +256,7 @@ mod tests {
         let actions = code_actions(
             server.doc(&uri).expect("analyzed document"),
             &request,
-            &server.actions,
+            &server.support,
         );
         let [CodeActionOrCommand::CodeAction(action)] = actions.as_slice() else {
             panic!("expected one code action");
@@ -290,10 +301,10 @@ mod tests {
                 )),
         ];
         let mut request = params(&uri);
-        let eager = ActionSupport::default();
+        let eager = ClientSupport::default();
         let entry = server.doc(&uri).expect("analyzed document");
         assert!(code_actions(entry, &request, &eager).is_empty());
-        let actions = code_actions(entry, &request, &server.actions);
+        let actions = code_actions(entry, &request, &server.support);
         let [CodeActionOrCommand::CodeAction(action)] = actions.as_slice() else {
             panic!("expected a deferred candidate");
         };
@@ -301,6 +312,6 @@ mod tests {
         assert_eq!(err.0 as i32, ErrorCode::RequestFailed as i32);
 
         request.context.only = Some(vec![CodeActionKind::SOURCE_FIX_ALL]);
-        assert!(code_actions(entry, &request, &server.actions).is_empty());
+        assert!(code_actions(entry, &request, &server.support).is_empty());
     }
 }

@@ -1,4 +1,4 @@
-//! Rich, rustc-style diagnostic rendering for human output.
+//! Diagnostic rendering for human and SARIF output.
 //!
 //! Uses `annotate-snippets` (the renderer the Rust compiler itself uses) to
 //! print each finding with a `severity[CODE]:` header, the offending source
@@ -9,7 +9,10 @@ use std::io::IsTerminal;
 use annotate_snippets::{AnnotationKind, Group, Level, Renderer, Snippet};
 use banshee_hir::{Diagnostic, Severity};
 
-use super::io::{InputFile, json_escape, line_col};
+use serde_json::{Value, json};
+use text_size::TextRange;
+
+use super::io::{InputFile, line_col};
 use super::rules_cmd;
 
 fn level_of<'a>(severity: Severity) -> Level<'a> {
@@ -126,31 +129,25 @@ pub fn render(origin: &str, source: &str, diagnostics: &[Diagnostic], color: boo
     out
 }
 
+fn sarif_location(input: &InputFile, range: TextRange) -> Value {
+    let (sl, sc) = line_col(&input.text, u32::from(range.start()));
+    let (el, ec) = line_col(&input.text, u32::from(range.end()));
+    json!({
+        "artifactLocation": {"uri": input.label},
+        "region": {"startLine": sl, "startColumn": sc, "endLine": el, "endColumn": ec},
+    })
+}
+
 /// Renders all findings as a single SARIF 2.1.0 document.
 pub fn render_sarif(files: &[(&InputFile, Vec<Diagnostic>)]) -> String {
-    // Tool driver rules from the catalog.
-    let rules: Vec<String> = rules_cmd::RULES
+    let rules: Vec<_> = rules_cmd::RULES
         .iter()
-        .map(|r| {
-            format!(
-                r#"{{"id":{},"shortDescription":{{"text":{}}}}}"#,
-                json_escape(r.code),
-                json_escape(r.summary)
-            )
-        })
+        .map(|r| json!({"id": r.code, "shortDescription": {"text": r.summary}}))
         .collect();
 
-    let mut results: Vec<String> = Vec::new();
+    let mut results = Vec::new();
     for (input, diags) in files {
         for d in diags {
-            let (sl, sc) = d
-                .range
-                .map(|r| line_col(&input.text, u32::from(r.start())))
-                .unwrap_or((1, 1));
-            let (el, ec) = d
-                .range
-                .map(|r| line_col(&input.text, u32::from(r.end())))
-                .unwrap_or((1, 1));
             let level = match d.severity {
                 Severity::Error => "error",
                 Severity::Info | Severity::Hint => "note",
@@ -160,24 +157,37 @@ pub fn render_sarif(files: &[(&InputFile, Vec<Diagnostic>)]) -> String {
                 Some(h) => format!("{} (help: {h})", d.message),
                 None => d.message.clone(),
             };
-            let rule_id = d.code.map(|c| c.as_str()).unwrap_or("syntax");
-            results.push(format!(
-                r#"{{"ruleId":{},"level":"{}","message":{{"text":{}}},"locations":[{{"physicalLocation":{{"artifactLocation":{{"uri":{}}},"region":{{"startLine":{},"startColumn":{},"endLine":{},"endColumn":{}}}}}}}]}}"#,
-                json_escape(rule_id),
-                level,
-                json_escape(&text),
-                json_escape(&input.label),
-                sl,
-                sc,
-                el,
-                ec,
-            ));
+            let related: Vec<_> = d
+                .related
+                .iter()
+                .filter_map(|info| {
+                    Some(json!({
+                        "physicalLocation": sarif_location(input, info.range?),
+                        "message": {"text": info.message},
+                    }))
+                })
+                .collect();
+            let mut result = json!({
+                "ruleId": d.code.map(|c| c.as_str()).unwrap_or("syntax"),
+                "level": level,
+                "message": {"text": text},
+                "locations": [{"physicalLocation": sarif_location(input, d.range.unwrap_or_default())}],
+            });
+            if !related.is_empty() {
+                result["relatedLocations"] = Value::Array(related);
+            }
+            results.push(result);
         }
     }
 
-    format!(
-        r#"{{"$schema":"https://json.schemastore.org/sarif-2.1.0.json","version":"2.1.0","runs":[{{"tool":{{"driver":{{"name":"banshee","rules":[{}]}}}},"results":[{}]}}]}}"#,
-        rules.join(","),
-        results.join(",")
-    )
+    json!({
+        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+        "version": "2.1.0",
+        "runs": [{
+            "tool": {"driver": {"name": "banshee", "rules": rules}},
+            "columnKind": "unicodeCodePoints",
+            "results": results,
+        }],
+    })
+    .to_string()
 }

@@ -52,6 +52,12 @@ Changes in one notification apply in order, with analysis and diagnostics
 produced for the resulting revision. After an invalid range, send a newer
 full snapshot or reopen the document to resume synchronization.
 
+Set the client capability `textDocument.publishDiagnostics.relatedInformation`
+to `true` to receive links to related SQL. For example, a warning about work
+under an exclusive lock points back to the statement that acquired the lock.
+The links preserve the original document URI and UTF-16 positions, including
+in templated SQL.
+
 The settings resolver receives the full document URI on open or change,
 including virtual documents with no local file. It can share an in-memory
 schema provider between a client's documents through `DocumentSettings`.

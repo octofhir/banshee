@@ -222,7 +222,14 @@ struct JsonDiagnostic<'a> {
     fixable: bool,
     help: Option<&'a str>,
     byte_range: Option<std::ops::Range<u32>>,
+    related: Vec<JsonRelated<'a>>,
     fix: Option<JsonFix<'a>>,
+}
+
+#[derive(Serialize)]
+struct JsonRelated<'a> {
+    message: &'a str,
+    byte_range: Option<std::ops::Range<u32>>,
 }
 
 #[derive(Serialize)]
@@ -255,6 +262,14 @@ fn report_json(input: &InputFile, diags: &[Diagnostic]) {
                 fixable: fix.is_some(),
                 help: d.help.as_deref(),
                 byte_range,
+                related: d
+                    .related
+                    .iter()
+                    .map(|info| JsonRelated {
+                        message: &info.message,
+                        byte_range: info.range.map(|r| u32::from(r.start())..u32::from(r.end())),
+                    })
+                    .collect(),
                 fix,
             }
         })
