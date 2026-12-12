@@ -9,7 +9,7 @@ use clap::Args;
 use rayon::prelude::*;
 use serde::Serialize;
 
-use super::io::{self, InputFile, line_col};
+use super::io::{self, InputFile};
 use super::{Cli, ReportFormat, exit};
 
 #[derive(Args, Debug)]
@@ -200,13 +200,14 @@ fn escape_annotation(text: &str) -> String {
 }
 
 fn report_github(input: &InputFile, diags: &[Diagnostic]) {
+    let position = input.positions();
     let file = escape_annotation(&input.label)
         .replace(':', "%3A")
         .replace(',', "%2C");
     for d in diags {
         let (line, col) = d
             .range
-            .map(|r| line_col(&input.text, u32::from(r.start())))
+            .map(|r| position(u32::from(r.start())))
             .unwrap_or((1, 1));
         let level = match d.severity {
             Severity::Error => "error",
@@ -253,13 +254,14 @@ struct JsonFix<'a> {
 }
 
 fn report_json(input: &InputFile, diags: &[Diagnostic]) {
+    let position = input.positions();
     let diagnostics = diags
         .iter()
         .map(|d| {
             let byte_range = d.range.map(|r| u32::from(r.start())..u32::from(r.end()));
             let (line, col) = byte_range
                 .as_ref()
-                .map(|r| line_col(&input.text, r.start))
+                .map(|r| position(r.start))
                 .unwrap_or((1, 1));
             // The CLI chooses the first fix for a diagnostic, subject to the same
             // opt-in and whole-file validation as `banshee fix`.

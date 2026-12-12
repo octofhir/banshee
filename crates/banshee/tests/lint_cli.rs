@@ -183,3 +183,32 @@ fn explicit_nowait_locks_report_hold_time_without_warning_about_a_wait() -> anyh
     assert_eq!(findings[0]["related"][0]["message"], "explicit table lock");
     Ok(())
 }
+
+#[test]
+fn machine_reports_agree_on_cr_crlf_and_unicode_columns() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let sql = "SELECT 1;\r/* 😀 */ select 2;\r\nselect 3;";
+    std::fs::write(dir.path().join("query.sql"), sql)?;
+    let run = |format: &str| -> anyhow::Result<String> {
+        let output = Command::new(env!("CARGO_BIN_EXE_banshee"))
+            .current_dir(dir.path())
+            .args(["lint", "--format", format, "query.sql"])
+            .output()?;
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        Ok(String::from_utf8(output.stdout)?)
+    };
+    let json: Value = serde_json::from_str(&run("json")?)?;
+    let sarif: Value = serde_json::from_str(&run("sarif")?)?;
+    let annotations = run("github")?;
+    for (n, (line, col)) in [(2, 9), (3, 1)].into_iter().enumerate() {
+        let diagnostic = &json["diagnostics"][n];
+        assert_eq!(diagnostic["line"], line);
+        assert_eq!(diagnostic["col"], col);
+        let region = &sarif["runs"][0]["results"][n]["locations"][0]["physicalLocation"]["region"];
+        assert_eq!(region["startLine"], line);
+        assert_eq!(region["startColumn"], col);
+        assert_eq!(region["endColumn"], col + 6);
+        assert!(annotations.contains(&format!(",line={line},col={col}::CP01")));
+    }
+    Ok(())
+}

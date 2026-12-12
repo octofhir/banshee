@@ -7,6 +7,7 @@ use std::ops::Range as ByteRange;
 use anyhow::Context;
 use banshee_completion::{CompletionItem as SqlCompletionItem, CompletionItemKind as SqlKind};
 use banshee_hir::{Diagnostic as HirDiagnostic, Severity, TextEdit as HirEdit};
+use banshee_syntax::SourceIndex;
 use lsp_types::{
     CompletionItem, CompletionItemKind, Diagnostic as LspDiagnostic, DiagnosticRelatedInformation,
     DiagnosticSeverity, Documentation, Location, NumberOrString, Position, Range,
@@ -40,88 +41,44 @@ pub fn completion_item(item: SqlCompletionItem) -> CompletionItem {
     }
 }
 
-/// Document text and the byte bounds of each line, excluding its terminator.
+/// LSP positions and edits for a single document revision.
 #[derive(Clone)]
-pub struct LineIndex {
-    text: String,
-    lines: Vec<Line>,
-}
-
-#[derive(Clone)]
-struct Line {
-    start: usize,
-    end: usize,
-}
+pub struct LineIndex(SourceIndex<'static>);
 
 impl LineIndex {
     pub fn new(text: impl Into<String>) -> Self {
-        let text = text.into();
-        let lines = Self::index_lines(&text);
-        Self { text, lines }
-    }
-
-    fn index_lines(text: &str) -> Vec<Line> {
-        let mut lines = Vec::new();
-        let mut start = 0;
-        let mut bytes = text.bytes().enumerate().peekable();
-        while let Some((end, byte)) = bytes.next() {
-            let terminator_len = match byte {
-                b'\n' => 1,
-                b'\r' => 1 + usize::from(bytes.next_if(|&(_, b)| b == b'\n').is_some()),
-                _ => continue,
-            };
-            lines.push(Line { start, end });
-            start = end + terminator_len;
-        }
-        lines.push(Line {
-            start,
-            end: text.len(),
-        });
-        lines
+        Self(SourceIndex::new(text.into()))
     }
 
     pub fn text(&self) -> &str {
-        &self.text
-    }
-
-    fn line_at(&self, offset: usize) -> usize {
-        self.lines.partition_point(|line| line.start <= offset) - 1
+        self.0.text()
     }
 
     /// Maps a byte offset to an LSP position (UTF-16 column).
     pub fn position(&self, offset: u32) -> Position {
-        let line = self.line_at(offset as usize);
-        let bounds = &self.lines[line];
-        let mut end = (offset as usize).min(bounds.end);
-        while !self.text.is_char_boundary(end) {
-            end -= 1;
-        }
-        Position::new(line as u32, self.utf16_len(bounds.start, end))
+        let point = self.0.position(offset as usize);
+        Position::new(point.line as u32, point.utf16_column as u32)
     }
 
-    /// Maps an LSP position back to a byte offset.
+    /// Cursor requests may land inside a surrogate pair. Round down for
+    /// lookups, but reject such positions when editing a document.
     pub fn offset(&self, pos: Position) -> u32 {
-        self.byte_offset(pos)
-            .map_or(self.text.len(), |(offset, _)| offset) as u32
-    }
-
-    fn byte_offset(&self, pos: Position) -> Option<(usize, bool)> {
-        let line = self.lines.get(pos.line as usize)?;
-        let mut remaining = pos.character;
-        for (offset, ch) in self.text[line.start..line.end].char_indices() {
-            let width = ch.len_utf16() as u32;
-            if remaining < width {
-                return Some((line.start + offset, remaining == 0));
-            }
-            remaining -= width;
-        }
-        Some((line.end, true))
+        let line = pos.line as usize;
+        let column = pos.character as usize;
+        self.0
+            .utf16_offset(line, column)
+            .or_else(|| self.0.utf16_offset(line, column.checked_sub(1)?))
+            .unwrap_or(self.text().len()) as u32
     }
 
     fn edit_range(&self, range: Range) -> Option<ByteRange<usize>> {
-        let (start, start_on_boundary) = self.byte_offset(range.start)?;
-        let (end, end_on_boundary) = self.byte_offset(range.end)?;
-        (range.start <= range.end && start_on_boundary && end_on_boundary).then_some(start..end)
+        let byte = |pos: Position| {
+            self.0
+                .utf16_offset(pos.line as usize, pos.character as usize)
+        };
+        let start = byte(range.start)?;
+        let end = byte(range.end)?;
+        (range.start <= range.end).then_some(start..end)
     }
 
     /// Applies each range to the text produced by the preceding changes.
@@ -132,13 +89,16 @@ impl LineIndex {
         let mut document = previous.map(Cow::Borrowed);
         for change in changes {
             if let Some(range) = change.range {
-                let index = document.as_mut().context("a full document is required")?;
+                let index = document.take().context("a full document is required")?;
                 let bytes = index
                     .edit_range(range)
                     .context("invalid UTF-16 change range")?;
-                let index = index.to_mut();
-                index.text.replace_range(bytes, &change.text);
-                index.lines = Self::index_lines(&index.text);
+                let mut text = match index {
+                    Cow::Borrowed(previous) => previous.text().to_owned(),
+                    Cow::Owned(current) => current.0.into_text(),
+                };
+                text.replace_range(bytes, &change.text);
+                document = Some(Cow::Owned(Self::new(text)));
             } else {
                 document = Some(Cow::Owned(Self::new(change.text)));
             }
@@ -160,19 +120,15 @@ impl LineIndex {
     pub fn line_segments(&self, range: TextRange) -> impl Iterator<Item = (Position, u32)> + '_ {
         let start = usize::from(range.start());
         let end = usize::from(range.end());
-        (self.line_at(start)..=self.line_at(end)).filter_map(move |line| {
-            let bounds = &self.lines[line];
+        (self.0.line_at(start)..=self.0.line_at(end)).filter_map(move |line| {
+            let bounds = self.0.line_range(line)?;
             let start = start.max(bounds.start);
             let end = end.min(bounds.end);
             (start < end).then(|| {
-                let pos = Position::new(line as u32, self.utf16_len(bounds.start, start));
-                (pos, self.utf16_len(start, end))
+                let pos = self.position(start as u32);
+                (pos, self.text()[start..end].encode_utf16().count() as u32)
             })
         })
-    }
-
-    fn utf16_len(&self, start: usize, end: usize) -> u32 {
-        self.text[start..end].encode_utf16().count() as u32
     }
 
     pub fn replacement(&self, range: TextRange, new_text: &str) -> lsp_types::TextEdit {
@@ -197,7 +153,7 @@ impl LineIndex {
     }
 
     fn inside_crlf(&self, offset: usize) -> bool {
-        let bytes = self.text.as_bytes();
+        let bytes = self.text().as_bytes();
         offset > 0 && bytes.get(offset - 1..=offset) == Some(b"\r\n")
     }
 }
@@ -277,7 +233,7 @@ mod tests {
     fn handles_multibyte() {
         // 'é' is 2 bytes UTF-8, 1 UTF-16 unit.
         let idx = LineIndex::new("-- é\nx");
-        let pos = idx.position(idx.text.find('x').unwrap() as u32);
+        let pos = idx.position(idx.text().find('x').unwrap() as u32);
         assert_eq!(pos.line, 1);
         assert_eq!(pos.character, 0);
     }
@@ -301,6 +257,29 @@ mod tests {
         assert_eq!(index.position(7), Position::new(0, 3));
         assert_eq!(index.offset(Position::new(0, 2)), 2);
         assert_eq!(index.offset(Position::new(0, 20)), 6);
+    }
+
+    #[test]
+    fn edits_rebuild_long_line_positions_and_reject_split_surrogates() {
+        let prefix = "é😀".repeat(257);
+        let start = prefix.encode_utf16().count() as u32;
+        let previous = LineIndex::new(format!("{prefix}😀x"));
+        let edit = |from, to, text: &str| TextDocumentContentChangeEvent {
+            range: Some(Range::new(Position::new(0, from), Position::new(0, to))),
+            range_length: None,
+            text: text.into(),
+        };
+        assert!(
+            LineIndex::apply_changes(Some(&previous), vec![edit(start + 1, start + 2, "a")])
+                .is_err()
+        );
+        let changed = LineIndex::apply_changes(
+            Some(&previous),
+            vec![edit(start, start + 2, "a"), edit(start + 1, start + 2, "z")],
+        )
+        .unwrap();
+        assert_eq!(changed.text(), format!("{prefix}az"));
+        assert_eq!(previous.text(), format!("{prefix}😀x"));
     }
 
     #[test]

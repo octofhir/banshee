@@ -24,6 +24,7 @@ jobs:
       - name: Parser-only library
         run: |
           cargo check --locked -p banshee --lib --no-default-features
+          cargo test --locked -p banshee --doc --no-default-features
           python3 - <<'PY'
           import re
           import subprocess
@@ -33,7 +34,7 @@ jobs:
               "--prefix", "none", "--format", "{p}",
           ], text=True)
           forbidden = re.findall(
-              r"^(?:banshee_(?:hir|completion|format|config|templater|schema|lsp)|clap|annotate-snippets|rayon|globset|tokio|sqlx) v.*",
+              r"^(?:banshee_(?:hir|completion|format|config|templater|schema|lsp)|clap|annotate-snippets|rayon|globset|tokio|sqlx|reqwest|hyper|ureq|async-std|smol) v.*",
               graph, re.M,
           )
           if forbidden:
@@ -60,6 +61,7 @@ jobs:
           )
           forbidden = packages & {
               "banshee", "banshee_lsp", "banshee_schema", "clap", "tokio", "sqlx",
+              "reqwest", "hyper", "ureq", "async-std", "smol",
           }
           if forbidden:
               raise SystemExit("Unexpected embedded dependencies: " + ", ".join(sorted(forbidden)))

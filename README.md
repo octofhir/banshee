@@ -366,7 +366,7 @@ The workspace is split into focused crates:
 |-------|---------|
 | `banshee_lexer` | Tokenizer |
 | `banshee_parser` | Recovering parser → lossless CST |
-| `banshee_syntax` | Syntax kinds, AST, `Parse` container |
+| `banshee_syntax` | Syntax kinds, AST, `Parse`, byte and UTF-16 positions |
 | `banshee_hir` | Name resolution, scopes, lint rules |
 | `banshee_completion` | Completion engine and provider traits |
 | `banshee_format` | Formatter (two engines) and edit diffing |
@@ -382,6 +382,11 @@ assert!(parse.errors().is_empty());
 let formatted = banshee_format::format_sqlstyle("select id,name from users");
 println!("{formatted}");
 ```
+
+For editor integrations, `banshee::SourceIndex` maps SQL byte offsets to
+zero-based lines, Unicode scalar columns and UTF-16 columns. The
+[API example](docs/src/content/docs/reference/library.md#map-offsets-in-an-editor-or-server)
+also works with `banshee_syntax` alone.
 
 Runnable examples:
 

@@ -1,12 +1,14 @@
 //! Shared syntax types for the Banshee SQL stack.
 //!
 //! This crate defines syntax kinds, tokens, and the `Parse` container that
-//! wraps a CST plus parse errors.
+//! wraps a CST plus parse errors. `SourceIndex` maps byte offsets to positions
+//! in the original text independently of parsing.
 //!
 //! # Stability
 //!
 //! Pre-1.0. The intended public surface is the crate-root re-exports
-//! (`Parse`, `ParseError`, `SyntaxKind`, `SyntaxNode`, `SyntaxToken`, `Token`)
+//! (`Parse`, `ParseError`, `SourceIndex`, `SourcePosition`, `SyntaxKind`,
+//! `SyntaxNode`, `SyntaxToken`, `Token`)
 //! and the `ast` module. Anything else reachable may change without a semver
 //! bump.
 //!
@@ -19,8 +21,10 @@
 //! ```
 
 pub mod ast;
+mod source_index;
 mod syntax_kind;
 
+pub use source_index::{SourceIndex, SourcePosition};
 pub use syntax_kind::{SyntaxKind, is_postgres_keyword, keyword_from_str};
 
 use cstree::{

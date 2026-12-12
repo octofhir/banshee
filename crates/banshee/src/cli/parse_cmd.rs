@@ -7,7 +7,7 @@ use anyhow::Result;
 use banshee_syntax::{NodeOrToken, SyntaxNode};
 use clap::{Args, ValueEnum};
 
-use super::io::{gather_inputs, line_col};
+use super::io::gather_inputs;
 use super::{Cli, exit};
 
 #[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,9 +46,10 @@ pub fn run(args: &ParseArgs, _cli: &Cli) -> Result<u8> {
             }
         }
 
+        let position = input.positions();
         for err in parse.errors() {
             had_errors = true;
-            let (line, col) = line_col(&input.text, u32::from(err.range.start()));
+            let (line, col) = position(u32::from(err.range.start()));
             eprintln!(
                 "{}:{}:{}: parse error: {}",
                 input.label, line, col, err.message

@@ -12,7 +12,7 @@ use banshee_hir::{Diagnostic, Severity};
 use serde_json::{Value, json};
 use text_size::TextRange;
 
-use super::io::{InputFile, line_col};
+use super::io::InputFile;
 use super::rules_cmd;
 
 fn level_of<'a>(severity: Severity) -> Level<'a> {
@@ -129,15 +129,6 @@ pub fn render(origin: &str, source: &str, diagnostics: &[Diagnostic], color: boo
     out
 }
 
-fn sarif_location(input: &InputFile, range: TextRange) -> Value {
-    let (sl, sc) = line_col(&input.text, u32::from(range.start()));
-    let (el, ec) = line_col(&input.text, u32::from(range.end()));
-    json!({
-        "artifactLocation": {"uri": input.label},
-        "region": {"startLine": sl, "startColumn": sc, "endLine": el, "endColumn": ec},
-    })
-}
-
 /// Renders all findings as a single SARIF 2.1.0 document.
 pub fn render_sarif(files: &[(&InputFile, Vec<Diagnostic>)]) -> String {
     let rules: Vec<_> = rules_cmd::RULES
@@ -147,6 +138,15 @@ pub fn render_sarif(files: &[(&InputFile, Vec<Diagnostic>)]) -> String {
 
     let mut results = Vec::new();
     for (input, diags) in files {
+        let position = input.positions();
+        let location = |range: TextRange| {
+            let (sl, sc) = position(u32::from(range.start()));
+            let (el, ec) = position(u32::from(range.end()));
+            json!({
+                "artifactLocation": {"uri": input.label},
+                "region": {"startLine": sl, "startColumn": sc, "endLine": el, "endColumn": ec},
+            })
+        };
         for d in diags {
             let level = match d.severity {
                 Severity::Error => "error",
@@ -162,7 +162,7 @@ pub fn render_sarif(files: &[(&InputFile, Vec<Diagnostic>)]) -> String {
                 .iter()
                 .filter_map(|info| {
                     Some(json!({
-                        "physicalLocation": sarif_location(input, info.range?),
+                        "physicalLocation": location(info.range?),
                         "message": {"text": info.message},
                     }))
                 })
@@ -171,7 +171,7 @@ pub fn render_sarif(files: &[(&InputFile, Vec<Diagnostic>)]) -> String {
                 "ruleId": d.code.map(|c| c.as_str()).unwrap_or("syntax"),
                 "level": level,
                 "message": {"text": text},
-                "locations": [{"physicalLocation": sarif_location(input, d.range.unwrap_or_default())}],
+                "locations": [{"physicalLocation": location(d.range.unwrap_or_default())}],
             });
             if !related.is_empty() {
                 result["relatedLocations"] = Value::Array(related);

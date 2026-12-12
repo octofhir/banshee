@@ -9,7 +9,7 @@ banshee is a workspace of focused crates, all published on crates.io.
 |-------|---------|
 | `banshee_lexer` | Tokenizer |
 | `banshee_parser` | Recovering parser → lossless CST |
-| `banshee_syntax` | Syntax kinds, AST, `Parse` container |
+| `banshee_syntax` | Syntax kinds, AST, `Parse`, byte and UTF-16 positions |
 | `banshee_hir` | Name resolution, scopes, lint rules |
 | `banshee_completion` | Completion engine and provider traits |
 | `banshee_format` | Formatter (two engines) and edit diffing |
@@ -44,6 +44,27 @@ exposes a committed extension contract:
 
 `banshee_completion` likewise exposes its `SchemaProvider` / `FunctionProvider`
 traits. These will not change incompatibly within a minor version.
+
+## Map offsets in an editor or server
+
+`banshee_syntax::SourceIndex` accepts a borrowed string or owns a `String`.
+The parser-only facade re-exports it as `banshee::SourceIndex` with
+`default-features = false`. It needs neither an LSP session nor a database.
+
+```rust
+let sql = "SELECT '😀' FROM users";
+let index = banshee_syntax::SourceIndex::new(sql);
+let byte = sql.find("FROM").unwrap();
+let cursor = index.position(byte);
+assert_eq!((cursor.line, cursor.scalar_column, cursor.utf16_column), (0, 11, 12));
+assert_eq!(index.utf16_offset(0, 12), Some(byte));
+```
+
+Build one index per revision. Positions are zero-based. LF, CRLF and CR
+each count as a line break. To display a CLI location, add one to the line
+and scalar column. For LSP use the UTF-16 column directly. A split surrogate
+pair or missing line returns `None` on reverse lookup. A column beyond
+the line clamps to its end.
 
 ## Complete query-local columns
 

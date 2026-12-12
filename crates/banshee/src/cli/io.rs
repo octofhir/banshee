@@ -15,6 +15,20 @@ pub struct InputFile {
     pub text: String,
 }
 
+impl InputFile {
+    /// One-based lines and Unicode scalar columns for machine reports. Index
+    /// each input once, and skip the work entirely for files without findings.
+    pub fn positions(&self) -> impl Fn(u32) -> (usize, usize) + '_ {
+        let index = std::cell::OnceCell::new();
+        move |byte| {
+            let position = index
+                .get_or_init(|| banshee_syntax::SourceIndex::new(self.text.as_str()))
+                .position(byte as usize);
+            (position.line + 1, position.scalar_column + 1)
+        }
+    }
+}
+
 /// Collects inputs from the given paths.
 ///
 /// With no paths, or a single `-`, reads stdin. Directories are walked
@@ -130,23 +144,4 @@ fn collect_sql_files(dir: &Path, out: &mut Vec<InputFile>) -> Result<()> {
         }
     }
     Ok(())
-}
-
-/// Converts a byte offset into 1-based line and column numbers.
-pub fn line_col(source: &str, offset: u32) -> (usize, usize) {
-    let offset = offset as usize;
-    let mut line = 1;
-    let mut col = 1;
-    for (i, ch) in source.char_indices() {
-        if i >= offset {
-            break;
-        }
-        if ch == '\n' {
-            line += 1;
-            col = 1;
-        } else {
-            col += 1;
-        }
-    }
-    (line, col)
 }
