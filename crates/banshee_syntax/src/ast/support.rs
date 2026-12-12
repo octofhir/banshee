@@ -76,6 +76,41 @@ pub fn tokens(parent: &SyntaxNode, kind: SyntaxKind) -> impl Iterator<Item = Syn
         })
 }
 
+/// Plain and quoted identifiers, in source order.
+pub(crate) fn identifiers(parent: &SyntaxNode) -> impl Iterator<Item = SyntaxToken> + '_ {
+    parent
+        .children_with_tokens()
+        .filter_map(|element| match element {
+            NodeOrToken::Token(token)
+                if matches!(token.kind(), SyntaxKind::IDENT | SyntaxKind::QUOTED_IDENT) =>
+            {
+                Some(token.clone())
+            }
+            _ => None,
+        })
+}
+
+/// Only the leading dotted name. TABLE_REF may also contain an alias and
+/// column aliases, and a function call may contain named arguments.
+pub(crate) fn qualified_name_parts(parent: &SyntaxNode) -> impl Iterator<Item = SyntaxToken> + '_ {
+    use SyntaxKind as K;
+    parent
+        .children_with_tokens()
+        .filter_map(|element| element.into_token())
+        .filter(|token| !token.kind().is_trivia())
+        .skip_while(|token| matches!(token.kind(), K::ONLY_KW | K::L_PAREN | K::LATERAL_KW))
+        .enumerate()
+        .take_while(|(i, token)| {
+            if i.is_multiple_of(2) {
+                matches!(token.kind(), K::IDENT | K::QUOTED_IDENT)
+            } else {
+                token.kind() == K::DOT
+            }
+        })
+        .step_by(2)
+        .map(|(_, token)| token.clone())
+}
+
 /// Returns the nth child node of type `N` from the parent (0-indexed).
 ///
 /// Useful when a node type can appear multiple times and you need

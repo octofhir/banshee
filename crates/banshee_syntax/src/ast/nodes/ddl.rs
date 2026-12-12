@@ -41,9 +41,7 @@ macro_rules! ast_node {
 
 /// The first identifier token (plain or quoted) directly under `node`.
 fn first_ident(node: &SyntaxNode) -> Option<SyntaxToken> {
-    support::tokens(node, SyntaxKind::IDENT)
-        .next()
-        .or_else(|| support::tokens(node, SyntaxKind::QUOTED_IDENT).next())
+    support::identifiers(node).next()
 }
 
 /// Whether `node` has a direct child token of `kind`.

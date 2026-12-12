@@ -69,15 +69,12 @@ impl AstNode for Cte {
 impl Cte {
     /// Returns the CTE name.
     pub fn name(&self) -> Option<SyntaxToken> {
-        support::token(&self.0, SyntaxKind::IDENT)
-            .or_else(|| support::token(&self.0, SyntaxKind::QUOTED_IDENT))
+        support::identifiers(&self.0).next()
     }
 
     /// Returns the optional column list.
     pub fn columns(&self) -> impl Iterator<Item = SyntaxToken> {
-        // Column names are IDENT tokens inside the CTE definition
-        support::tokens(&self.0, SyntaxKind::IDENT)
-            .chain(support::tokens(&self.0, SyntaxKind::QUOTED_IDENT))
+        support::identifiers(&self.0).skip(1)
     }
 
     /// Returns the CTE query (the SELECT inside the parentheses).
@@ -683,8 +680,7 @@ impl AstNode for InsertColumns {
 impl InsertColumns {
     /// Returns an iterator over column names.
     pub fn columns(&self) -> impl Iterator<Item = SyntaxToken> {
-        support::tokens(&self.0, SyntaxKind::IDENT)
-            .chain(support::tokens(&self.0, SyntaxKind::QUOTED_IDENT))
+        support::identifiers(&self.0)
     }
 }
 
@@ -876,8 +872,7 @@ impl AstNode for SetItem {
 impl SetItem {
     /// Returns the column name.
     pub fn column(&self) -> Option<SyntaxToken> {
-        support::token(&self.0, SyntaxKind::IDENT)
-            .or_else(|| support::token(&self.0, SyntaxKind::QUOTED_IDENT))
+        support::identifiers(&self.0).next()
     }
 
     /// Returns the value expression.
@@ -975,15 +970,11 @@ impl AstNode for Alias {
 impl Alias {
     /// Returns the alias name.
     pub fn name(&self) -> Option<SyntaxToken> {
-        support::token(&self.0, SyntaxKind::IDENT)
-            .or_else(|| support::token(&self.0, SyntaxKind::QUOTED_IDENT))
+        support::identifiers(&self.0).next()
     }
 
     /// Returns an iterator over column aliases if present.
     pub fn columns(&self) -> impl Iterator<Item = SyntaxToken> {
-        // Skip the first IDENT (the alias name) and return the rest
-        support::tokens(&self.0, SyntaxKind::IDENT)
-            .chain(support::tokens(&self.0, SyntaxKind::QUOTED_IDENT))
-            .skip(1)
+        support::identifiers(&self.0).skip(1)
     }
 }

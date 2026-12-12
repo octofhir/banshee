@@ -112,8 +112,7 @@ impl AstNode for TableName {
 impl TableName {
     /// Returns the table name (the last identifier in the chain).
     pub fn name(&self) -> Option<SyntaxToken> {
-        let idents: Vec<_> = self.name_parts().collect();
-        idents.last().cloned()
+        self.name_parts().last()
     }
 
     /// Returns the schema name if present (the second-to-last identifier).
@@ -138,8 +137,7 @@ impl TableName {
 
     /// Returns an iterator over all name parts in order.
     pub fn name_parts(&self) -> impl Iterator<Item = SyntaxToken> {
-        support::tokens(&self.0, SyntaxKind::IDENT)
-            .chain(support::tokens(&self.0, SyntaxKind::QUOTED_IDENT))
+        support::qualified_name_parts(&self.0)
     }
 
     /// Returns the alias for this table, if any.
@@ -282,8 +280,7 @@ impl AstNode for QualifiedName {
 impl QualifiedName {
     /// Returns an iterator over name parts.
     pub fn parts(&self) -> impl Iterator<Item = SyntaxToken> {
-        support::tokens(&self.0, SyntaxKind::IDENT)
-            .chain(support::tokens(&self.0, SyntaxKind::QUOTED_IDENT))
+        support::qualified_name_parts(&self.0)
     }
 
     /// Returns the first part (typically schema or table).

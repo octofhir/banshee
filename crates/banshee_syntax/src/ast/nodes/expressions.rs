@@ -216,17 +216,12 @@ impl AstNode for ColumnRef {
 impl ColumnRef {
     /// Returns the column name (the last identifier).
     pub fn column(&self) -> Option<SyntaxToken> {
-        // The column is the last IDENT in the chain
-        support::tokens(&self.0, SyntaxKind::IDENT)
-            .chain(support::tokens(&self.0, SyntaxKind::QUOTED_IDENT))
-            .last()
+        self.parts().last()
     }
 
     /// Returns the table name if present (the second-to-last identifier).
     pub fn table(&self) -> Option<SyntaxToken> {
-        let idents: Vec<_> = support::tokens(&self.0, SyntaxKind::IDENT)
-            .chain(support::tokens(&self.0, SyntaxKind::QUOTED_IDENT))
-            .collect();
+        let idents: Vec<_> = self.parts().collect();
 
         if idents.len() >= 2 {
             idents.get(idents.len() - 2).cloned()
@@ -237,9 +232,7 @@ impl ColumnRef {
 
     /// Returns the schema name if present (the third-to-last identifier).
     pub fn schema(&self) -> Option<SyntaxToken> {
-        let idents: Vec<_> = support::tokens(&self.0, SyntaxKind::IDENT)
-            .chain(support::tokens(&self.0, SyntaxKind::QUOTED_IDENT))
-            .collect();
+        let idents: Vec<_> = self.parts().collect();
 
         if idents.len() >= 3 {
             idents.get(idents.len() - 3).cloned()
@@ -250,8 +243,7 @@ impl ColumnRef {
 
     /// Returns all name parts in order.
     pub fn parts(&self) -> impl Iterator<Item = SyntaxToken> {
-        support::tokens(&self.0, SyntaxKind::IDENT)
-            .chain(support::tokens(&self.0, SyntaxKind::QUOTED_IDENT))
+        support::qualified_name_parts(&self.0)
     }
 }
 
@@ -484,8 +476,7 @@ impl AstNode for FuncCall {
 impl FuncCall {
     /// Returns the function name.
     pub fn name(&self) -> Option<SyntaxToken> {
-        support::token(&self.0, SyntaxKind::IDENT)
-            .or_else(|| support::token(&self.0, SyntaxKind::QUOTED_IDENT))
+        support::qualified_name_parts(&self.0).last()
     }
 
     /// Returns the argument list.
