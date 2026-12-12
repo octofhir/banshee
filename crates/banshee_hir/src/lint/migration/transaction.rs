@@ -66,6 +66,17 @@ fn control(node: &SyntaxNode) -> Option<Control> {
     Some(action(key))
 }
 
+pub(super) fn ends(node: &SyntaxNode) -> bool {
+    matches!(control(node), Some(Control::End { .. }))
+}
+
+pub(super) fn rolls_back(node: &SyntaxNode) -> bool {
+    matches!(
+        control(node),
+        Some(Control::End { rollback: true, .. } | Control::RollbackTo(_))
+    )
+}
+
 /// Visit top-level statements with the transaction state *at entry*. Tracking
 /// boundaries in order avoids rescanning the entire prefix for each DDL node.
 pub(super) fn statements_with_transaction(

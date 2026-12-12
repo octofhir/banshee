@@ -221,7 +221,7 @@ and `pgformatter`. `style` selects the engine; shared knobs map across both.
 | MG03 | —       | `ADD COLUMN` with a volatile `DEFAULT` rewrites the table |
 | MG04 | —       | `ADD COLUMN NOT NULL` without a `DEFAULT` fails on a non-empty table |
 | MG05 | —       | `DROP COLUMN` destroys data and breaks dependents |
-| MG06 | —       | `ALTER COLUMN … TYPE` rewrites the table under a lock |
+| MG06 | —       | `ALTER COLUMN … TYPE` can rewrite the table under a lock |
 | MG07 | —       | `RENAME` breaks code that refers to the old name |
 | MG08 | —       | `TRUNCATE … CASCADE` empties dependent tables too |
 | MG09 | yes     | Prefer `text` to `char(n)`/`varchar(n)` |

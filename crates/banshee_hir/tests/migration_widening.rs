@@ -98,3 +98,82 @@ fn double_retype_is_flagged() {
         "a column retyped more than once is never treated as a safe widening"
     );
 }
+
+#[test]
+fn widening_requires_an_earlier_unambiguous_definition() {
+    let change = "ALTER TABLE app.events ALTER COLUMN id TYPE bigint;";
+    for history in [
+        "CREATE TABLE staging.events (id int);",
+        "CREATE TABLE IF NOT EXISTS app.events (id int);",
+        "ALTER TABLE app.events ADD COLUMN IF NOT EXISTS id int;",
+        "CREATE TABLE app.events (id int); DROP TABLE app.events; CREATE TABLE app.events (id text);",
+        "CREATE TABLE app.events (id int[]);",
+        "BEGIN; CREATE TABLE app.events (id int); ROLLBACK;",
+    ] {
+        assert!(mg06_fires(&[history], change), "{history}");
+    }
+    assert!(mg06_fires(
+        &[],
+        "ALTER TABLE app.events ALTER COLUMN id TYPE bigint; CREATE TABLE app.events (id int);"
+    ));
+    assert!(!mg06_fires(&["CREATE TABLE APP.events (id int);"], change));
+}
+
+#[test]
+fn quoted_case_and_explicit_transformations_do_not_hide_conversions() {
+    assert!(mg06_fires(
+        &[r#"CREATE TABLE app."Events" ("Id" int);"#],
+        r#"ALTER TABLE app."events" ALTER COLUMN "Id" TYPE bigint;"#,
+    ));
+    assert!(mg06_fires(
+        &[r#"CREATE TABLE app."Events" ("Id" int);"#],
+        r#"ALTER TABLE app."Events" ALTER COLUMN "id" TYPE bigint;"#,
+    ));
+    assert!(!mg06_fires(
+        &[r#"CREATE TABLE app."Events" ("Id" int);"#],
+        r#"ALTER TABLE app."Events" ALTER COLUMN "Id" TYPE bigint;"#,
+    ));
+    for new_type in ["bigint USING 0", "bigint[]"] {
+        assert!(
+            mg06_fires(
+                &["CREATE TABLE app.events (id int);"],
+                &format!("ALTER TABLE app.events ALTER COLUMN id TYPE {new_type};"),
+            ),
+            "{new_type}"
+        );
+    }
+}
+
+#[test]
+fn history_keeps_public_keys_and_change_counts() {
+    let sql =
+        "CREATE TABLE app.events (id int); ALTER TABLE app.events ALTER COLUMN id TYPE bigint;";
+    let history = collect_migration_columns(&[parse(sql).syntax()]);
+    assert_eq!(history["events.id"].original_type, "int");
+    assert_eq!(history["events.id"].type_changes, 1);
+    let mixed = format!("{sql} ALTER TABLE other.events ALTER COLUMN id TYPE text;");
+    let history = collect_migration_columns(&[parse(&mixed).syntax()]);
+    assert_eq!(history["events.id"].type_changes, 2);
+    assert!(history["events.id"].original_type.is_empty());
+}
+
+#[test]
+fn only_intervening_search_path_changes_obscure_unqualified_targets() {
+    let change = "ALTER TABLE events ALTER COLUMN id TYPE bigint;";
+    assert!(mg06_fires(
+        &["BEGIN; SET LOCAL search_path TO staging; CREATE TABLE events (id int); COMMIT;"],
+        change
+    ));
+    assert!(mg06_fires(
+        &["CREATE TABLE events (id int); SET search_path TO other;"],
+        change
+    ));
+    assert!(!mg06_fires(
+        &["SET search_path TO app; CREATE TABLE events (id int);"],
+        change
+    ));
+    assert!(!mg06_fires(
+        &["CREATE TABLE app.events (id int); SET search_path TO other;"],
+        "ALTER TABLE app.events ALTER COLUMN id TYPE bigint;"
+    ));
+}

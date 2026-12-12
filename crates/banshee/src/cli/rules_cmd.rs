@@ -487,13 +487,13 @@ the same file is exempt unless creation was conditional.
     RuleDoc {
         code: "MG06",
         fixable: false,
-        summary: "ALTER COLUMN TYPE rewrites the table under a lock",
+        summary: "ALTER COLUMN TYPE can rewrite the table under a lock",
         explanation: "\
-Changing a column's type rewrites the table under an exclusive lock and can fail
-or lose data on an incompatible conversion. Add a new column, backfill, and swap
-over instead. A provable safe widening (e.g. int -> bigint, varchar(50) -> text),
-determined from the column's type history across the whole migration set, is not
-flagged.
+An incompatible conversion can fail, discard data or require a table rewrite.
+Consider adding a new column, backfilling it and switching over. A single
+widening from a known earlier type can be exempt. An explicit USING expression,
+an array conversion or conflicting schema names require review. Even an
+exempt widening can take an exclusive lock.
 
   bad:  ALTER TABLE t ALTER COLUMN c TYPE int;     -- narrowing bigint -> int
   ok:   ALTER TABLE t ALTER COLUMN c TYPE bigint;  -- widening int -> bigint",

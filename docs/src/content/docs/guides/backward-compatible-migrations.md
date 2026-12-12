@@ -114,7 +114,16 @@ Catch breaking migrations before they are committed:
   flagged: `int → bigint`, `real → double precision`, `varchar(n) → text` or
   `varchar(m)` with `m ≥ n`. Narrowings (`bigint → int`, `varchar(100) →
   varchar(50)`) still fail, and a column whose type is unknown or changed more
-  than once is treated conservatively (flagged).
+  than once is treated conservatively (flagged). A wider result type alone
+  cannot guarantee that an explicit `USING` expression preserves values.
+  For example, `ALTER COLUMN id TYPE bigint USING 0` still triggers MG06.
+
+The widening exemption requires an earlier unconditional definition.
+Array conversions, mismatched schemas or quoted names, and changes to
+`search_path` between unqualified references require review. Definitions
+in files containing a rollback are skipped conservatively. If two tables
+share a bare table and column name, Banshee can withhold the exemption for
+both. Even an exempt widening can [lock or rewrite a table](https://www.postgresql.org/docs/current/sql-altertable.html).
 
 For example, the check below reports both the drop of an existing table
 and the required column added after an insert.

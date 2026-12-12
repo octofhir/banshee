@@ -4,33 +4,14 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use super::has_token_kind;
 use crate::analyze::{Analyzer, Diagnostic, RuleCode};
 use banshee_syntax::ast::{
     AlterActionKind, AlterStmt, AstNode, CopyStmt, CreateTableStmt, DropStmt, InsertStmt,
-    MergeStmt, TableName, TableRef,
+    MergeStmt, TableRef,
 };
 use banshee_syntax::{SyntaxKind as K, SyntaxNode};
 
-/// Keep each component separate so a dot inside quotes stays within one name.
-type Relation = Vec<String>;
-
-fn relation(name: TableName) -> Relation {
-    name.name_parts()
-        .map(|token| {
-            if token.kind() == K::QUOTED_IDENT {
-                token
-                    .text()
-                    .strip_prefix('"')
-                    .and_then(|s| s.strip_suffix('"'))
-                    .unwrap_or(token.text())
-                    .replace("\"\"", "\"")
-            } else {
-                token.text().to_ascii_lowercase()
-            }
-        })
-        .collect()
-}
+use super::{Relation, has_token_kind, relation};
 
 #[derive(Clone, Copy)]
 struct Table {
@@ -58,7 +39,11 @@ impl LocalTables {
                     return;
                 };
                 if !stmt.if_not_exists()
-                    && let Some(name) = stmt.name().map(relation).filter(|name| !name.is_empty())
+                    && let Some(name) = stmt
+                        .name()
+                        .as_ref()
+                        .map(relation)
+                        .filter(|name| !name.is_empty())
                 {
                     let drop_on_commit = stmt.is_temporary()
                         && has_token_kind(node, K::COMMIT_KW)
@@ -86,14 +71,14 @@ impl LocalTables {
                             if let Some(TableRef::Table(name)) =
                                 InsertStmt::cast(statement.clone()).and_then(|stmt| stmt.table())
                             {
-                                self.populate(relation(name));
+                                self.populate(relation(&name));
                             }
                         }
                         K::MERGE_STMT if has_token_kind(statement, K::INSERT_KW) => {
                             if let Some(name) =
                                 MergeStmt::cast(statement.clone()).and_then(|stmt| stmt.target())
                             {
-                                self.populate(relation(name));
+                                self.populate(relation(&name));
                             }
                         }
                         _ => {}
@@ -104,7 +89,7 @@ impl LocalTables {
                 if let Some(name) =
                     CopyStmt::cast(node.clone()).and_then(|stmt| stmt.import_table())
                 {
-                    self.populate(relation(name));
+                    self.populate(relation(&name));
                 }
             }
             _ => {}
@@ -114,25 +99,8 @@ impl LocalTables {
     /// A search path change can make an unqualified name refer to another
     /// schema. A SET LOCAL reverts on commit, so forget those names twice.
     fn setting(&mut self, node: &SyntaxNode, in_transaction: bool) {
-        let mut tokens = node
-            .children_with_tokens()
-            .filter_map(|e| e.into_token())
-            .filter(|token| !token.kind().is_trivia())
-            .skip(1)
-            .peekable();
-        let local = tokens
-            .next_if(|token| token.kind() == K::LOCAL_KW)
-            .is_some();
-        if local && !in_transaction {
-            return;
-        }
-        tokens.next_if(|token| token.text().eq_ignore_ascii_case("session"));
-        let Some(name) = tokens.next() else { return };
-        if name
-            .text()
-            .trim_matches('"')
-            .eq_ignore_ascii_case("search_path")
-            || matches!(name.kind(), K::ALL_KW | K::SCHEMA_KW)
+        if let Some(local) = search_path_change(node)
+            && (!local || in_transaction)
         {
             self.local_search_path = local;
             Arc::make_mut(&mut self.known).retain(|name, _| name.len() > 1);
@@ -171,7 +139,7 @@ impl LocalTables {
         let Some(stmt) = AlterStmt::cast(node.clone()) else {
             return;
         };
-        let Some(name) = stmt.table().map(relation) else {
+        let Some(name) = stmt.table().as_ref().map(relation) else {
             return;
         };
         if stmt.is_rename() && !stmt.renames_subobject() {
@@ -210,7 +178,7 @@ impl LocalTables {
             return;
         };
         let mut all_new = true;
-        for name in stmt.names().map(relation) {
+        for name in stmt.names().map(|name| relation(&name)) {
             all_new &= Arc::make_mut(&mut self.known).remove(&name).is_some();
         }
         if !all_new {
@@ -220,5 +188,30 @@ impl LocalTables {
                     .with_range(node.text_range()),
             );
         }
+    }
+}
+
+/// True for SET LOCAL, false for a session change.
+pub(super) fn search_path_change(node: &SyntaxNode) -> Option<bool> {
+    let mut tokens = node
+        .children_with_tokens()
+        .filter_map(|e| e.into_token())
+        .filter(|token| !token.kind().is_trivia())
+        .skip(1)
+        .peekable();
+    let local = tokens
+        .next_if(|token| token.kind() == K::LOCAL_KW)
+        .is_some();
+    tokens.next_if(|token| token.text().eq_ignore_ascii_case("session"));
+    let name = tokens.next()?;
+    if name
+        .text()
+        .trim_matches('"')
+        .eq_ignore_ascii_case("search_path")
+        || matches!(name.kind(), K::ALL_KW | K::SCHEMA_KW)
+    {
+        Some(local)
+    } else {
+        None
     }
 }

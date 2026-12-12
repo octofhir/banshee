@@ -247,3 +247,40 @@ ALTER TABLE app.records ADD COLUMN flag boolean NOT NULL;";
     }
     Ok(())
 }
+
+#[test]
+fn type_history_distinguishes_schema_mismatches_and_explicit_conversions() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    std::fs::write(
+        dir.path().join("01.sql"),
+        "CREATE TABLE app.events (id int, value int); CREATE TABLE archive.changes (id int);",
+    )?;
+    std::fs::write(
+        dir.path().join("02.sql"),
+        "ALTER TABLE app.events ALTER COLUMN id TYPE bigint;\nALTER TABLE app.events ALTER COLUMN value TYPE bigint USING 0;\nALTER TABLE app.changes ALTER COLUMN id TYPE bigint;",
+    )?;
+    let output = Command::new(env!("CARGO_BIN_EXE_banshee"))
+        .current_dir(dir.path())
+        .args([
+            "--offline",
+            "lint",
+            "--breaking",
+            "--format",
+            "json",
+            "01.sql",
+            "02.sql",
+        ])
+        .output()?;
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let text = std::str::from_utf8(&output.stdout)?;
+    let report: Value = serde_json::from_str(text.lines().nth(1).unwrap())?;
+    let lines: Vec<_> = report["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| d["code"] == "MG06" && d["severity"] == "error")
+        .map(|d| d["line"].as_u64().unwrap())
+        .collect();
+    assert_eq!(lines, [2, 3], "{report}");
+    Ok(())
+}

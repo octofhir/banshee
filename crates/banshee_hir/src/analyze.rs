@@ -498,7 +498,7 @@ pub enum BuiltinLintPack {
     Capitalisation,
     /// Convention checks (operator spelling, NULL comparison, semicolons).
     Convention,
-    /// Migration-safety checks for DDL (squawk-class): locking operations,
+    /// Migration-safety checks for DDL including locking operations,
     /// destructive changes, and type preferences.
     Migration,
 }
@@ -536,7 +536,7 @@ pub type RuleOptions =
 #[derive(Clone, Debug, Default)]
 pub struct MigrationColumn {
     /// The column's base type at definition (lowercased, no modifier), e.g.
-    /// `"int"`, `"varchar"`. Empty if the definition was not seen.
+    /// `"int"`, `"varchar"`. Empty if the definition was absent or ambiguous.
     pub original_type: String,
     /// The declared type text at definition, kept for length comparisons
     /// (`"varchar(50)"`).

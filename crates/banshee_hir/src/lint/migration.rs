@@ -17,9 +17,12 @@
 //! `MG29` `ALTER DOMAIN ADD CONSTRAINT` · `MG30` concurrent partition detach ·
 //! `MG31` work under an ACCESS EXCLUSIVE lock.
 
+mod history;
 mod local_tables;
 mod timeouts;
 mod transaction;
+pub use history::collect_migration_columns;
+use history::is_widening_only;
 pub(super) use transaction::TransactionSafety;
 use transaction::statements_with_transaction;
 
@@ -27,15 +30,12 @@ use banshee_syntax::SyntaxKind;
 use banshee_syntax::SyntaxToken;
 use banshee_syntax::ast::{
     AlterActionKind, AlterStmt, AlterTableAction, AstNode, ColumnDef, Constraint, CreateIndexStmt,
-    CreateTableStmt, DropStmt, FuncCall, TruncateStmt, TypeName,
+    CreateTableStmt, DropStmt, FuncCall, TableName, TruncateStmt, TypeName,
 };
 use text_size::TextRange;
 
 use super::Rule;
-use crate::analyze::{
-    Analyzer, BuiltinLintPack, Diagnostic, Fix, MigrationColumn, MigrationColumns, RuleCode,
-    TextEdit,
-};
+use crate::analyze::{Analyzer, BuiltinLintPack, Diagnostic, Fix, RuleCode, TextEdit};
 
 /// End offset of the first direct child token of `kind`, for inserting text.
 fn token_end(node: &banshee_syntax::SyntaxNode, kind: SyntaxKind) -> Option<text_size::TextSize> {
@@ -65,133 +65,25 @@ fn base_type(ty: &TypeName) -> String {
         .to_string()
 }
 
-/// The bare, lowercased table name an `ALTER TABLE` action targets.
-fn altered_table_name(action: &AlterTableAction) -> Option<String> {
-    let alter = action
-        .syntax()
-        .parent()
-        .cloned()
-        .and_then(AlterStmt::cast)?;
-    alter
-        .table()
-        .and_then(|name| name.name())
-        .map(|tok| tok.text().to_ascii_lowercase())
-}
+/// Preserve identifier boundaries and quoted case across file-local and
+/// cross-file migration checks, including dots inside quoted names.
+type Relation = Vec<String>;
 
-/// Folds the DDL of a whole migration set into cumulative column knowledge:
-/// each column's original type and how many times its type is later changed.
-/// Pass every migration file's parsed root, in apply order; the result powers
-/// schema-aware checks such as MG06's safe-widening exemption.
-pub fn collect_migration_columns(roots: &[banshee_syntax::SyntaxNode]) -> MigrationColumns {
-    let mut cols = MigrationColumns::new();
-    for root in roots {
-        for node in root.descendants() {
-            if let Some(ct) = CreateTableStmt::cast(node.clone()) {
-                let Some(table) = ct.name().and_then(|n| n.name()) else {
-                    continue;
-                };
-                let table = table.text().to_ascii_lowercase();
-                for col in ct.columns() {
-                    if let (Some(name), Some(ty)) = (col.name(), col.type_name()) {
-                        record_definition(&mut cols, &table, name.text(), &ty);
-                    }
-                }
-                continue;
-            }
-            if let Some(action) = AlterTableAction::cast(node.clone()) {
-                let Some(table) = altered_table_name(&action) else {
-                    continue;
-                };
-                match action.kind() {
-                    AlterActionKind::AddColumn => {
-                        if let Some(col) = action.added_column()
-                            && let (Some(name), Some(ty)) = (col.name(), col.type_name())
-                        {
-                            record_definition(&mut cols, &table, name.text(), &ty);
-                        }
-                    }
-                    AlterActionKind::AlterColumn if action.changes_type() => {
-                        if let Some(name) = action.target_name() {
-                            let key = format!("{table}.{}", name.text().to_ascii_lowercase());
-                            cols.entry(key).or_default().type_changes += 1;
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
-    }
-    cols
-}
-
-/// Records a column's original type the first time it is defined.
-fn record_definition(cols: &mut MigrationColumns, table: &str, column: &str, ty: &TypeName) {
-    let key = format!("{table}.{}", column.to_ascii_lowercase());
-    let entry = cols.entry(key).or_default();
-    if entry.original_type.is_empty() {
-        entry.original_type = base_type(ty);
-        entry.original_type_text = ty.text().to_ascii_lowercase();
+fn identifier(token: &SyntaxToken) -> String {
+    if token.kind() == SyntaxKind::QUOTED_IDENT {
+        token
+            .text()
+            .strip_prefix('"')
+            .and_then(|s| s.strip_suffix('"'))
+            .unwrap_or(token.text())
+            .replace("\"\"", "\"")
+    } else {
+        token.text().to_ascii_lowercase()
     }
 }
 
-/// Whether changing a column from `old` to `new_ty` is a backward-compatible
-/// widening (existing data still fits, readers still get a compatible value).
-/// Conservative: anything not provably widening returns `false`.
-fn is_safe_widening(old: &MigrationColumn, new_ty: &TypeName) -> bool {
-    let new_base = base_type(new_ty);
-    let old_base = old.original_type.as_str();
-
-    // Integer widening ladder: smallint < integer < bigint.
-    let int_rank = |b: &str| match b {
-        "smallint" | "int2" => Some(1u8),
-        "integer" | "int" | "int4" => Some(2),
-        "bigint" | "int8" => Some(3),
-        _ => None,
-    };
-    if let (Some(o), Some(n)) = (int_rank(old_base), int_rank(&new_base)) {
-        return n >= o;
-    }
-
-    // Floating point: real < double precision.
-    let float_rank = |b: &str| match b {
-        "real" | "float4" => Some(1u8),
-        "double precision" | "float8" => Some(2),
-        _ => None,
-    };
-    if let (Some(o), Some(n)) = (float_rank(old_base), float_rank(&new_base)) {
-        return n >= o;
-    }
-
-    let is_charlike = |b: &str| matches!(b, "char" | "character" | "varchar" | "character varying");
-    // char/varchar(n) → text is always a widening (text is unbounded).
-    if is_charlike(old_base) && new_base == "text" {
-        return true;
-    }
-    // varchar(n) → varchar(m) with m >= n (or unbounded) is a widening.
-    if is_charlike(old_base) && matches!(new_base.as_str(), "varchar" | "character varying") {
-        return length_nondecreasing(&old.original_type_text, &new_ty.text().to_ascii_lowercase());
-    }
-    false
-}
-
-/// The `(n)` length modifier of a declared type, if any (`varchar(50)` → 50).
-fn type_length(text: &str) -> Option<u64> {
-    text.split('(')
-        .nth(1)?
-        .split(')')
-        .next()?
-        .trim()
-        .parse()
-        .ok()
-}
-
-/// Whether `new`'s length is >= `old`'s, treating a missing modifier as unbounded.
-fn length_nondecreasing(old: &str, new: &str) -> bool {
-    match (type_length(old), type_length(new)) {
-        (_, None) => true,            // new is unbounded
-        (None, Some(_)) => false,     // old unbounded, new bounded → narrowing
-        (Some(o), Some(n)) => n >= o, // both bounded
-    }
+fn relation(name: &TableName) -> Relation {
+    name.name_parts().map(|token| identifier(&token)).collect()
 }
 
 // ===========================================================================
@@ -414,7 +306,7 @@ fn added_columns(root: &banshee_syntax::SyntaxNode) -> impl Iterator<Item = Alte
 // MG06 / MG07 — destructive ALTER TABLE actions
 // ===========================================================================
 
-/// MG06 — `ALTER COLUMN … TYPE` rewrites the table under an exclusive lock and
+/// MG06 — `ALTER COLUMN … TYPE` can rewrite the table under an exclusive lock and
 /// can fail or lose data on an incompatible conversion. A provable safe widening
 /// (e.g. `int` → `bigint`, `varchar(50)` → `text`), determined from the column's
 /// type history across the whole migration set, is not flagged.
@@ -440,32 +332,14 @@ impl Rule for AlterColumnType {
                 continue;
             }
             analyzer.emit(
-                Diagnostic::warning("ALTER COLUMN TYPE rewrites the table under an exclusive lock")
-                    .with_code(RuleCode::Mg06)
-                    .with_range(action.syntax().text_range()),
+                Diagnostic::warning(
+                    "ALTER COLUMN TYPE can rewrite the table under an exclusive lock",
+                )
+                .with_code(RuleCode::Mg06)
+                .with_range(action.syntax().text_range()),
             );
         }
     }
-}
-
-/// Whether this `ALTER COLUMN TYPE` is a provable, backward-compatible widening.
-///
-/// Only trusted when the column's original type is known and it is retyped
-/// exactly once across the set, so a column retyped twice (e.g. `int → bigint →
-/// int`) is never mistaken for a one-step widening.
-fn is_widening_only(action: &AlterTableAction, columns: &MigrationColumns) -> bool {
-    let (Some(table), Some(target), Some(new_ty)) = (
-        altered_table_name(action),
-        action.target_name(),
-        action.new_type(),
-    ) else {
-        return false;
-    };
-    let key = format!("{table}.{}", target.text().to_ascii_lowercase());
-    let Some(info) = columns.get(&key) else {
-        return false;
-    };
-    info.type_changes == 1 && !info.original_type.is_empty() && is_safe_widening(info, &new_ty)
 }
 
 /// MG07 — renaming a table or column breaks every query, view, and client that
