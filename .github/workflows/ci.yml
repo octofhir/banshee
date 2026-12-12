@@ -58,10 +58,11 @@ jobs:
               raise SystemExit("Unexpected standalone completion dependencies: " + ", ".join(sorted(unexpected)))
           packages = completion | dependencies(
               "banshee_parser", "banshee_syntax", "banshee_hir", "banshee_format",
+              "banshee_config", "banshee_templater",
           )
           forbidden = packages & {
               "banshee", "banshee_lsp", "banshee_schema", "clap", "tokio", "sqlx",
-              "reqwest", "hyper", "ureq", "async-std", "smol",
+              "reqwest", "hyper", "ureq", "async-std", "smol", "rayon",
           }
           if forbidden:
               raise SystemExit("Unexpected embedded dependencies: " + ", ".join(sorted(forbidden)))

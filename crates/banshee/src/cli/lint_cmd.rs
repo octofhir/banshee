@@ -6,7 +6,6 @@ use anyhow::Result;
 use banshee_config::{SeverityLevel, fixes::is_safe_fix};
 use banshee_hir::{BREAKING, Diagnostic, Severity};
 use clap::Args;
-use rayon::prelude::*;
 use serde::Serialize;
 
 use super::io::{self, InputFile};
@@ -54,17 +53,10 @@ pub fn run(args: &LintArgs, cli: &Cli) -> Result<u8> {
         .as_ref()
         .map(|p| p as &dyn banshee_hir::SchemaProvider);
 
-    // Cross-file column history powers schema-aware checks (e.g. MG06 widenings).
-    let columns = super::analysis::migration_columns(&inputs);
-
-    // Analyze in parallel (the provider is Sync), then report in input order so
-    // output is deterministic and never interleaved.
-    let per_file: Vec<Vec<Diagnostic>> = inputs
-        .par_iter()
-        .map(|input| {
-            super::analysis::analyze(&input.text, &config, provider_ref, &columns).diagnostics
-        })
-        .collect();
+    let per_file: Vec<Vec<Diagnostic>> =
+        super::analysis::map_files(&inputs, &config, provider_ref, |_, result| {
+            result.diagnostics
+        });
     let total: usize = per_file.iter().map(Vec::len).sum();
     let errors = per_file
         .iter()

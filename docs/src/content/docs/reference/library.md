@@ -45,6 +45,35 @@ exposes a committed extension contract:
 `banshee_completion` likewise exposes its `SchemaProvider` / `FunctionProvider`
 traits. These will not change incompatibly within a minor version.
 
+## Lint a batch of migration files
+
+For a server reviewing a set of files, prepare the lint rules and column
+history once. This API is available in the current checkout.
+
+```rust
+let config = banshee_config::BansheeConfig::default();
+let migrations = [
+    "CREATE TABLE events (id INT);",
+    "ALTER TABLE events ALTER COLUMN id TYPE BIGINT;",
+];
+let docs = migrations.map(|source| config.templater.parse(source));
+let roots: Vec<_> = docs.iter().map(|(parse, _)| parse.syntax()).collect();
+let columns = banshee_hir::collect_migration_columns(&roots);
+let batch = config.lint.prepare(columns);
+
+for (parse, source_map) in &docs {
+    let report = batch.analyze(parse, None, source_map.as_ref());
+    println!("{} diagnostics", report.diagnostics.len());
+}
+```
+
+Keep the documents in execution order when collecting history. This lets MG06
+recognize the earlier integer declaration. For unrelated queries pass
+`banshee_hir::MigrationColumns::new()` instead. Workers can share a
+`PreparedLint` by reference. Each call accepts its own optional schema
+provider and reports diagnostics in the original source's byte offsets.
+Rebuild the history when a migration changes.
+
 ## Map offsets in an editor or server
 
 `banshee_syntax::SourceIndex` accepts a borrowed string or owns a `String`.

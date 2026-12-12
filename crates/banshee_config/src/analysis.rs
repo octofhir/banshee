@@ -18,6 +18,15 @@ pub struct ConfiguredAnalysis {
     pub diagnostics: Vec<Diagnostic>,
 }
 
+/// Configured rules and migration history shared across a batch of documents.
+///
+/// Build with [`LintSettings::prepare`]. Each analysis has its own scope and
+/// source map. The prepared settings can be shared across worker threads.
+pub struct PreparedLint<'a> {
+    settings: &'a LintSettings,
+    options: AnalysisOptions,
+}
+
 impl LintSettings {
     /// Analyzes a parsed document with the configured rules and severity overrides.
     ///
@@ -30,6 +39,15 @@ impl LintSettings {
         migration_columns: MigrationColumns,
         templated: Option<&Templated>,
     ) -> ConfiguredAnalysis {
+        self.prepare(migration_columns)
+            .analyze(parse, provider, templated)
+    }
+
+    /// Prepares a reusable analysis for documents with the same migration history.
+    ///
+    /// Pass `MigrationColumns::new()` for unrelated queries. For migrations
+    /// use [`banshee_hir::collect_migration_columns`] in execution order.
+    pub fn prepare(&self, migration_columns: MigrationColumns) -> PreparedLint<'_> {
         let mut packs = vec![
             BuiltinLintPack::Core,
             BuiltinLintPack::Jsonb,
@@ -42,9 +60,28 @@ impl LintSettings {
         let mut options = AnalysisOptions::new().with_builtin_lint_packs(packs);
         options.rule_options = self.rule_options();
         options.migration_columns = migration_columns;
+        PreparedLint {
+            settings: self,
+            options,
+        }
+    }
+}
+
+impl PreparedLint<'_> {
+    /// Analyzes a document using the prepared settings. Pass the matching
+    /// source map from [`crate::TemplaterSettings::parse`] for templated SQL.
+    pub fn analyze(
+        &self,
+        parse: &Parse,
+        provider: Option<&dyn SchemaProvider>,
+        templated: Option<&Templated>,
+    ) -> ConfiguredAnalysis {
         let schema_aware = provider.is_some();
-        let mut analysis =
-            analyze_query_with_options(parse, provider.unwrap_or(&NullSchemaProvider), &options);
+        let mut analysis = analyze_query_with_options(
+            parse,
+            provider.unwrap_or(&NullSchemaProvider),
+            &self.options,
+        );
 
         analysis
             .diagnostics
@@ -52,13 +89,13 @@ impl LintSettings {
                 None => schema_aware,
                 Some(code) if code.is_reference() && !schema_aware => false,
                 Some(code) => {
-                    match self.severity_for(code.as_str()) {
+                    match self.settings.severity_for(code.as_str()) {
                         Some(SeverityLevel::Error) => diagnostic.severity = Severity::Error,
                         Some(SeverityLevel::Warning) => diagnostic.severity = Severity::Warning,
                         Some(SeverityLevel::Info) => diagnostic.severity = Severity::Info,
                         Some(SeverityLevel::Off) | None => {}
                     }
-                    self.is_rule_enabled(code.as_str())
+                    self.settings.is_rule_enabled(code.as_str())
                 }
             });
         analysis.diagnostics.extend(
@@ -101,6 +138,62 @@ mod tests {
     use text_size::TextRange;
 
     use super::*;
+
+    #[test]
+    fn prepared_lint_shares_history_but_keeps_source_maps_per_document() {
+        fn assert_shareable<T: Send + Sync>() {}
+        assert_shareable::<PreparedLint<'_>>();
+
+        let config = crate::BansheeConfig::from_toml(
+            r#"
+                [templater]
+                style = 'colon'
+                [lint]
+                select = ['MG06', 'CP01']
+                [lint.rules.CP01]
+                severity = 'info'
+            "#,
+        )
+        .unwrap();
+        let base = banshee_parser::parse("CREATE TABLE logs (a INT, b BIGINT);");
+        let first = "SELECT :long_name; select 1; ALTER TABLE logs ALTER COLUMN a TYPE BIGINT;";
+        let second = "SELECT 2; select 3; ALTER TABLE logs ALTER COLUMN b TYPE INT;";
+        let (a, template) = config.templater.parse(first);
+        assert!(template.is_some());
+        let b = banshee_parser::parse(second);
+        let columns =
+            banshee_hir::collect_migration_columns(&[base.syntax(), a.syntax(), b.syntax()]);
+        let batch = config.lint.prepare(columns);
+        for (source, parsed, map, expected) in
+            [(first, &a, template.as_ref(), 1), (second, &b, None, 2)]
+        {
+            let result = batch.analyze(parsed, None, map);
+            assert_eq!(
+                result.diagnostics.len(),
+                expected,
+                "{:?}",
+                result.diagnostics
+            );
+            let case = result
+                .diagnostics
+                .iter()
+                .find(|d| d.code.is_some_and(|code| code.as_str() == "CP01"))
+                .unwrap();
+            assert_eq!(case.severity, Severity::Info);
+            assert_eq!(
+                &source[std::ops::Range::<usize>::from(case.range.unwrap())],
+                "select"
+            );
+            if expected == 2 {
+                assert!(
+                    result
+                        .diagnostics
+                        .iter()
+                        .any(|d| d.code.is_some_and(|code| code.as_str() == "MG06"))
+                );
+            }
+        }
+    }
 
     #[test]
     fn project_fixes_atomically_and_preserve_adjacent_placeholders() {

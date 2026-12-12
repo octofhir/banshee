@@ -284,3 +284,46 @@ fn type_history_distinguishes_schema_mismatches_and_explicit_conversions() -> an
     assert_eq!(lines, [2, 3], "{report}");
     Ok(())
 }
+
+#[test]
+fn batch_preserves_argument_order_in_history_and_reports() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    std::fs::write(
+        dir.path().join("banshee.toml"),
+        "[templater]\nstyle = 'colon'\n[lint]\nselect = ['MG06']\n",
+    )?;
+    std::fs::write(
+        dir.path().join("create.sql"),
+        "CREATE TABLE events (id INT DEFAULT :start_value);",
+    )?;
+    std::fs::write(
+        dir.path().join("alter.sql"),
+        "ALTER TABLE events ALTER COLUMN id TYPE BIGINT;",
+    )?;
+    for (files, exit) in [
+        (["create.sql", "alter.sql"], 0),
+        (["alter.sql", "create.sql"], 1),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_banshee"))
+            .current_dir(dir.path())
+            .env("RAYON_NUM_THREADS", "2")
+            .args(["--offline", "lint", "--format", "json"])
+            .args(files)
+            .output()?;
+        assert_eq!(output.status.code(), Some(exit), "{output:?}");
+        let reports = std::str::from_utf8(&output.stdout)?
+            .lines()
+            .map(serde_json::from_str::<Value>)
+            .collect::<Result<Vec<_>, _>>()?;
+        assert_eq!(reports.len(), 2);
+        for (report, file) in reports.iter().zip(files) {
+            assert_eq!(report["file"], file);
+            if file == "alter.sql" && exit == 1 {
+                assert_eq!(report["diagnostics"][0]["code"], "MG06");
+            } else {
+                assert_eq!(report["diagnostics"], serde_json::json!([]));
+            }
+        }
+    }
+    Ok(())
+}

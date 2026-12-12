@@ -5,7 +5,6 @@ use std::path::PathBuf;
 use anyhow::{Context, Result, bail};
 use banshee_config::fixes::{apply_fixes, is_safe_fix, validate_fix_output};
 use clap::Args;
-use rayon::prelude::*;
 
 use super::analysis;
 use super::io;
@@ -44,31 +43,25 @@ pub fn run(args: &FixArgs, cli: &Cli) -> Result<u8> {
         .as_ref()
         .map(|p| p as &dyn banshee_hir::SchemaProvider);
 
-    let columns = analysis::migration_columns(&inputs);
-
-    // Compute the fixed text per file in parallel; `None` means unchanged.
-    let candidates: Vec<_> = inputs
-        .par_iter()
-        .map(|input| {
-            let analyzed = analysis::analyze(&input.text, &config, provider_ref, &columns);
-            if analyzed.has_parse_errors {
-                bail!("input has SQL parse errors");
-            }
-            let fixes = analyzed
-                .diagnostics
-                .iter()
-                .filter(|d| args.unsafe_fixes || is_safe_fix(d.code))
-                .filter_map(|d| d.fixes.first());
-            let Some(out) = apply_fixes(&input.text, fixes) else {
-                return Ok(None);
-            };
-            if out == input.text {
-                return Ok(None);
-            }
-            validate_fix_output(&input.text, &out, &config.templater, args.unsafe_fixes)?;
-            Ok(Some(out))
-        })
-        .collect();
+    // Validate all changes before writing any of them.
+    let candidates = analysis::map_files(&inputs, &config, provider_ref, |input, analyzed| {
+        if analyzed.has_parse_errors {
+            bail!("input has SQL parse errors");
+        }
+        let fixes = analyzed
+            .diagnostics
+            .iter()
+            .filter(|d| args.unsafe_fixes || is_safe_fix(d.code))
+            .filter_map(|d| d.fixes.first());
+        let Some(out) = apply_fixes(&input.text, fixes) else {
+            return Ok(None);
+        };
+        if out == input.text {
+            return Ok(None);
+        }
+        validate_fix_output(&input.text, &out, &config.templater, args.unsafe_fixes)?;
+        Ok(Some(out))
+    });
     let fixed = inputs
         .iter()
         .zip(candidates)

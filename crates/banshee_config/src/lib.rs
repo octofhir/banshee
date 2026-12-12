@@ -36,7 +36,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-pub use analysis::ConfiguredAnalysis;
+pub use analysis::{ConfiguredAnalysis, PreparedLint};
 pub use banshee_templater::{PlaceholderStyle, Templated};
 pub use database::DatabaseSettings;
 pub use format::{
