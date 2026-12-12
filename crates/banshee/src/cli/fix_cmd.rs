@@ -36,7 +36,7 @@ pub struct FixArgs {
 pub fn run(args: &FixArgs, cli: &Cli) -> Result<u8> {
     let config = cli.load_config(&io::discovery_anchor(&args.paths))?;
     let inputs = gather_inputs(&args.paths)?;
-    let provider = super::schema::resolve(&config)?;
+    let provider = super::schema::resolve(&config, cli.offline)?;
     let provider_ref = provider
         .as_ref()
         .map(|p| p as &dyn banshee_hir::SchemaProvider);

@@ -53,6 +53,10 @@ pub struct Cli {
     #[arg(long, global = true, value_name = "FILE")]
     config: Option<PathBuf>,
 
+    /// Never connect to PostgreSQL. Use a matching local schema cache if present.
+    #[arg(long, global = true)]
+    offline: bool,
+
     /// Disable colored output (also honored via the NO_COLOR env var).
     #[arg(long, global = true)]
     no_color: bool,

@@ -20,6 +20,9 @@ Inputs are files, directories (walked for `*.sql`), or stdin (`-`).
 ## Global flags
 
 - `--config <FILE>` — use this `banshee.toml` instead of discovery.
+- `--offline` — disable PostgreSQL connections for this invocation. A matching
+  cached schema can be used after expiry. Without one, analysis proceeds
+  without schema information. `schema refresh` exits with code `2` in this mode.
 - `--no-color` — disable colored output (also honored via `NO_COLOR`).
 
 ## Commands

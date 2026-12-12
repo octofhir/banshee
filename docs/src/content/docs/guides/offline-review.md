@@ -5,16 +5,17 @@ sidebar:
   order: 8
 ---
 
-A coding agent can check generated SQL before proposing a migration. Start in a
-workspace without a database configuration or schema cache. Use the CLI for
-one-off reviews and LSP for completions as the query changes. No SQL is
-executed in these examples. Use a build from the current checkout for MG31
-and JSON completion output.
+A coding agent can check generated SQL before proposing a migration. Pass
+`--offline` to prevent database connections, including in builds with live
+introspection. A [matching local snapshot](/banshee/guides/schema-aware/#work-from-a-local-snapshot)
+can supply schema information even after expiry. For reproducible results
+without a schema, use a config without a database connection. These examples
+use the current checkout.
 
 ## Review a proposed migration
 
 ```sh
-printf '%s\n' 'select 1; CREATE INDEX idx ON users(id);' | banshee lint --format json -
+printf '%s\n' 'select 1; CREATE INDEX idx ON users(id);' | banshee --offline lint --format json -
 ```
 
 Read stdout one JSON object per line, including files with no findings. Each
@@ -34,15 +35,15 @@ transaction block. Run the two previews against the same directory to see how
 the opt-in changes the proposed edits. Both leave files untouched.
 
 ```sh
-banshee fix --diff migrations/
-banshee fix --diff --unsafe-fixes migrations/
+banshee --offline fix --diff migrations/
+banshee --offline fix --diff --unsafe-fixes migrations/
 ```
 
 Keep the second preview for human review. A diagnostic span is **not an edit**.
 Whole-file validation, parse errors and conflicting edits can prevent a candidate
 from being applied. Re-run the linter after editing.
 
-Use `banshee lint --breaking --format json migrations/` to gate on errors and
+Use `banshee --offline lint --breaking --format json migrations/` to gate on errors and
 still get advisory findings. Read the report even when the exit code is zero.
 In both modes `1` means findings blocked the check and `2` means the tool failed.
 [Migration policy](/banshee/guides/backward-compatible-migrations/)
@@ -133,7 +134,7 @@ before changing the mode.
 
 ```sh
 printf '%s\n' 'WITH p AS (SELECT 1 AS city_id, 2 AS patient_id) SELECT p. FROM p;' \
-  | banshee complete --format json --offset 58 -
+  | banshee --offline complete --format json --offset 58 -
 ```
 
 The cursor is immediately after `p.`. Banshee derives the two output columns
@@ -152,5 +153,5 @@ An empty `items` array is a successful response. An invalid offset exits
 with code `2` and writes an error to stderr.
 
 For an editor or persistent agent session, send
-`textDocument/completion` to `banshee lsp` using the negotiated LSP position
+`textDocument/completion` to `banshee --offline lsp` using the negotiated LSP position
 encoding. [Session setup](/banshee/guides/editors/)

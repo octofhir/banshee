@@ -61,7 +61,7 @@ pub fn run(args: &CompleteArgs, cli: &Cli) -> Result<u8> {
         );
     }
 
-    let provider = super::schema::resolve(&config)?;
+    let provider = super::schema::resolve(&config, cli.offline)?;
 
     let templated = config.templater.render(&input.text);
     let offset = TextSize::from(args.offset);

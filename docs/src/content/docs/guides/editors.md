@@ -14,6 +14,10 @@ up from the file's directory. Each discovered config uses the schema cache in
 its own directory. An explicit `--config` applies to every document in the
 session. Buffers without a local file path use the launch directory.
 
+Launch `banshee --offline lsp` to disable live introspection across all
+projects. Completion and reference checks can still use matching cached
+snapshots, including expired ones.
+
 With discovery enabled, the server reads settings when a SQL document opens
 or changes. Reopen the SQL document to pick up config changes without editing
 it. A malformed config appears as a diagnostic on the affected document.

@@ -32,6 +32,11 @@ enum SchemaCommand {
 pub fn run(args: &SchemaArgs, cli: &Cli) -> Result<u8> {
     let config = cli.load_config(&schema::base_dir())?;
     match &args.command {
+        SchemaCommand::Refresh if cli.offline => {
+            anyhow::bail!(
+                "schema refresh requires a database connection and cannot run with --offline"
+            )
+        }
         SchemaCommand::Refresh => refresh(&config),
         SchemaCommand::Show { table } => show(table.as_deref()),
         SchemaCommand::Clear => clear(),

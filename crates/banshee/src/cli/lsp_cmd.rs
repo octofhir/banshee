@@ -16,10 +16,10 @@ pub fn run(cli: &Cli) -> anyhow::Result<u8> {
     if let Some(path) = &cli.config {
         let config = BansheeConfig::load(path)
             .with_context(|| format!("could not load {}", path.display()))?;
-        let schema = schema::resolve(&config)?;
+        let schema = schema::resolve(&config, cli.offline)?;
         banshee_lsp::run_stdio(config, schema)?;
     } else {
-        let mut settings = ProjectSettings::new(schema::base_dir());
+        let mut settings = ProjectSettings::new(schema::base_dir(), cli.offline);
         banshee_lsp::run_stdio_with_settings(move |file| settings.load(file))?;
     }
     Ok(exit::OK)
@@ -32,14 +32,16 @@ struct LoadedSettings {
 
 struct ProjectSettings {
     launch_dir: PathBuf,
+    offline: bool,
     defaults: Arc<DocumentSettings>,
     configs: HashMap<PathBuf, LoadedSettings>,
 }
 
 impl ProjectSettings {
-    fn new(launch_dir: PathBuf) -> Self {
+    fn new(launch_dir: PathBuf, offline: bool) -> Self {
         Self {
             launch_dir,
+            offline,
             defaults: Arc::new(DocumentSettings::default()),
             configs: HashMap::new(),
         }
@@ -58,7 +60,7 @@ impl ProjectSettings {
         let config = BansheeConfig::from_toml(&text)
             .with_context(|| format!("could not load {}", path.display()))?;
         let project_dir = path.parent().unwrap_or(dir);
-        let schema = match schema::resolve_at(&config, project_dir) {
+        let schema = match schema::resolve_at(&config, project_dir, self.offline) {
             Ok(schema) => schema,
             Err(_) => {
                 eprintln!(
@@ -93,7 +95,7 @@ mod tests {
         let root = dir.path().join("banshee.toml");
         let child = nested.join("banshee.toml");
         std::fs::write(&root, "[format]\nkeyword-case = 'upper'\n")?;
-        let child_text = "[format]\nkeyword-case = 'lower'\n[database]\nurl = 'postgresql://localhost/fixture'\nschema = 'app'\n";
+        let child_text = "[format]\nkeyword-case = 'lower'\n[database]\nurl = 'postgresql://localhost:invalid/fixture'\nschema = 'app'\n";
         std::fs::write(&child, child_text)?;
         let fingerprint = schema::config_fingerprint(&BansheeConfig::from_toml(child_text)?)
             .expect("configured database");
@@ -106,7 +108,7 @@ mod tests {
         });
         cache::save(&nested, &snapshot)?;
 
-        let mut resolver = ProjectSettings::new(dir.path().to_owned());
+        let mut resolver = ProjectSettings::new(dir.path().to_owned(), false);
         let root_settings = resolver.load(None)?;
         assert!(
             root_settings
@@ -136,6 +138,12 @@ mod tests {
             &child_settings,
             &resolver.load(Some(&new_document))?
         ));
+
+        // Offline LSP still serves a matching project snapshot after the TTL.
+        snapshot.fetched_at = 0;
+        cache::save(&nested, &snapshot)?;
+        let mut offline = ProjectSettings::new(dir.path().to_owned(), true);
+        assert!(offline.load(Some(&new_document))?.schema.is_some());
 
         std::fs::write(&child, "[format]\nkeyword-case = 'bad'\n")?;
         assert!(resolver.load(Some(&new_document)).is_err());
