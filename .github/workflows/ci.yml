@@ -52,7 +52,7 @@ jobs:
               ], text=True)
               return {line.split()[0] for line in graph.splitlines() if line.strip()}
 
-          completion = dependencies("banshee_completion")
+          completion = dependencies("banshee_completion", edges="normal,build")
           unexpected = completion & {"banshee_hir", "serde", "serde_json"}
           if unexpected:
               raise SystemExit("Unexpected standalone completion dependencies: " + ", ".join(sorted(unexpected)))
@@ -72,6 +72,7 @@ jobs:
           if forbidden:
               raise SystemExit("Unexpected embedded dependencies: " + ", ".join(sorted(forbidden)))
           PYTHON
+          cargo test --locked -p banshee_completion --no-default-features --test jsonb_scope --test projected_columns
           cargo test --locked -p banshee-embedded --example embedded_server
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings

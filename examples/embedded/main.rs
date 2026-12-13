@@ -154,6 +154,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn projected_jsonb_retains_the_catalog_column_in_completion_data() {
+        let sql = "WITH q AS (SELECT resource AS doc FROM clinical.patient) SELECT doc->'name'->0->>'fa' FROM q";
+        let doc = Document::new(sql);
+        let cursor = sql.find("' FROM q").unwrap();
+        let result = doc.suggestions(&Catalog::new(), 0, cursor).unwrap();
+        assert!(matches!(&result.items[0].data,
+            banshee_completion::CompletionData::JsonbPath { base_column, path }
+            if base_column == "resource" && path == &["name", "0", "family"]));
+    }
+
+    #[test]
     fn same_revision_supplies_completion_lint_and_edits() {
         let catalog = Catalog::new();
         let doc = Document::new(SQL);

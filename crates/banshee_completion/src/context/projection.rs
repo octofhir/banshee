@@ -6,6 +6,9 @@ use banshee_syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken};
 
 use super::{extract_table_name, nearest_statement_scope, scoped_table_refs};
 
+mod source;
+pub(super) use source::jsonb_source;
+
 /// Information about a Common Table Expression.
 #[derive(Clone, Debug)]
 pub struct CteInfo {
@@ -25,7 +28,10 @@ pub(crate) struct LocalRelations {
 
 impl LocalRelations {
     pub(super) fn at(node: &SyntaxNode) -> Self {
-        let ctes = visible_ctes(node);
+        let ctes = visible_ctes(node)
+            .into_iter()
+            .map(Projection::info)
+            .collect();
         let Some(statement) = nearest_statement_scope(node) else {
             return Self {
                 ctes,
@@ -34,7 +40,11 @@ impl LocalRelations {
         };
         let refs = scoped_table_refs(&statement);
         let tables = refs.iter().filter_map(extract_table_name).collect();
-        let derived = refs.iter().filter_map(derived_table).collect();
+        let derived = refs
+            .iter()
+            .filter_map(derived_table)
+            .map(Projection::info)
+            .collect();
         Self {
             tables: Some(tables),
             ctes,
@@ -59,7 +69,7 @@ impl LocalRelations {
     }
 }
 
-fn same_identifier(a: &str, b: &str) -> bool {
+pub(super) fn same_identifier(a: &str, b: &str) -> bool {
     match (
         a.strip_prefix('"').and_then(|s| s.strip_suffix('"')),
         b.strip_prefix('"').and_then(|s| s.strip_suffix('"')),
@@ -71,7 +81,7 @@ fn same_identifier(a: &str, b: &str) -> bool {
     }
 }
 
-fn visible_ctes(node: &SyntaxNode) -> Vec<CteInfo> {
+fn visible_ctes(node: &SyntaxNode) -> Vec<Projection<'_>> {
     let mut visible = Vec::new();
     for ancestor in node.ancestors() {
         // During error recovery a WITH clause can stand alone, before the
@@ -102,10 +112,10 @@ fn visible_ctes(node: &SyntaxNode) -> Vec<CteInfo> {
             if !recursive && inside_clause && cte.text_range().end() > node.text_range().start() {
                 break;
             }
-            if let Some(info) = cte_info(cte)
+            if let Some(info) = cte_projection(cte)
                 && !visible
                     .iter()
-                    .any(|outer: &CteInfo| same_identifier(&outer.name, &info.name))
+                    .any(|outer: &Projection<'_>| same_identifier(&outer.name, &info.name))
             {
                 visible.push(info);
             }
@@ -119,7 +129,8 @@ pub fn collect_cte_info(with_clause: &SyntaxNode) -> Vec<CteInfo> {
     with_clause
         .children()
         .filter(|child| child.kind() == K::CTE)
-        .filter_map(cte_info)
+        .filter_map(cte_projection)
+        .map(Projection::info)
         .collect()
 }
 
@@ -128,7 +139,7 @@ pub fn find_cte_columns(node: &SyntaxNode, cte_name: &str) -> Vec<String> {
     visible_ctes(node)
         .into_iter()
         .find(|info| same_identifier(&info.name, cte_name))
-        .map(|info| info.columns)
+        .map(|projection| projection.info().columns)
         .unwrap_or_default()
 }
 
@@ -136,7 +147,32 @@ fn is_name(token: &SyntaxToken) -> bool {
     matches!(token.kind(), K::IDENT | K::QUOTED_IDENT)
 }
 
-fn cte_info(cte: &SyntaxNode) -> Option<CteInfo> {
+struct Projection<'a> {
+    name: String,
+    explicit: Vec<String>,
+    query: Option<&'a SyntaxNode>,
+}
+
+impl Projection<'_> {
+    fn info(self) -> CteInfo {
+        let mut columns = self.explicit;
+        let skip = columns.len();
+        if let Some(query) = self.query {
+            columns.extend(
+                output_slots(query)
+                    .into_iter()
+                    .skip(skip)
+                    .filter_map(|slot| slot.name),
+            );
+        }
+        CteInfo {
+            name: self.name,
+            columns,
+        }
+    }
+}
+
+fn cte_projection(cte: &SyntaxNode) -> Option<Projection<'_>> {
     let mut names = cte
         .children_with_tokens()
         .filter_map(|elem| elem.into_token())
@@ -144,11 +180,14 @@ fn cte_info(cte: &SyntaxNode) -> Option<CteInfo> {
         .filter(|token| is_name(token))
         .map(|token| token.text().to_string());
     let name = names.next()?;
-    let columns = output_columns(cte.children().next(), names.collect());
-    Some(CteInfo { name, columns })
+    Some(Projection {
+        name,
+        explicit: names.collect(),
+        query: cte.children().next(),
+    })
 }
 
-fn derived_table(table: &SyntaxNode) -> Option<CteInfo> {
+fn derived_table(table: &SyntaxNode) -> Option<Projection<'_>> {
     let query = table
         .children()
         .find(|node| node.kind() == K::SELECT_STMT)?;
@@ -160,19 +199,26 @@ fn derived_table(table: &SyntaxNode) -> Option<CteInfo> {
         .skip(1)
         .map(|token| token.text().to_string())
         .collect();
-    Some(CteInfo {
+    Some(Projection {
         name,
-        columns: output_columns(Some(query), explicit),
+        explicit,
+        query: Some(query),
     })
 }
 
-fn output_columns(query: Option<&SyntaxNode>, mut names: Vec<String>) -> Vec<String> {
-    let Some(list) = query.and_then(|query| {
-        query
-            .children()
-            .find(|node| matches!(node.kind(), K::SELECT_ITEM_LIST | K::RETURNING_CLAUSE))
-    }) else {
-        return names;
+/// Keep the expression and its output name together so positional aliases
+/// and direct JSONB references use the same column numbering.
+struct Slot<'a> {
+    name: Option<String>,
+    expr: Option<&'a SyntaxNode>,
+}
+
+fn output_slots(query: &SyntaxNode) -> Vec<Slot<'_>> {
+    let Some(list) = query
+        .children()
+        .find(|node| matches!(node.kind(), K::SELECT_ITEM_LIST | K::RETURNING_CLAUSE))
+    else {
+        return Vec::new();
     };
     let mut slots = Vec::new();
     if list.kind() == K::SELECT_ITEM_LIST {
@@ -181,28 +227,32 @@ fn output_columns(query: Option<&SyntaxNode>, mut names: Vec<String>) -> Vec<Str
                 .children_with_tokens()
                 .filter_map(|elem| elem.into_token())
                 .find(|token| is_name(token));
-            slots.push(
-                alias
+            let expr = item.children().next();
+            slots.push(Slot {
+                name: alias
                     .map(|token| token.text().to_string())
-                    .or_else(|| item.children().next().and_then(expression_name)),
-            );
+                    .or_else(|| expr.and_then(expression_name)),
+                expr,
+            });
         }
     } else {
         // RETURNING emits expressions and alias tokens directly under its
         // clause. Nested commas belong to the expression's own syntax node.
         for elem in list.children_with_tokens() {
             if let Some(expr) = elem.as_node() {
-                slots.push(expression_name(expr));
+                slots.push(Slot {
+                    name: expression_name(expr),
+                    expr: Some(expr),
+                });
             } else if let Some(token) = elem.as_token()
                 && is_name(token)
                 && let Some(slot) = slots.last_mut()
             {
-                *slot = Some(token.text().to_string());
+                slot.name = Some(token.text().to_string());
             }
         }
     }
-    names.extend(slots.into_iter().skip(names.len()).flatten());
-    names
+    slots
 }
 
 fn expression_name(mut expr: &SyntaxNode) -> Option<String> {

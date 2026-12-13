@@ -187,25 +187,16 @@ fn detect_jsonb_context(
         // With no literal yet, the last completed segment belongs to the parent.
         path.push(String::new());
     }
-    let table = jsonb_table(node, qualifier);
+    let source = projection::jsonb_source(node, qualifier.as_deref(), &column);
+    let (table, column) = match source {
+        Some(source) => (Some(source.table), source.column),
+        None => (None, column),
+    };
     Some(CompletionContext::JsonbField {
         table,
         column,
         path,
     })
-}
-
-fn jsonb_table(node: &SyntaxNode, qualifier: Option<String>) -> Option<String> {
-    let local = LocalRelations::at(node);
-    let relation = match qualifier {
-        Some(name) => resolve_table_qualifier(node, &name),
-        None => match local.tables.as_deref()? {
-            [table] => table.clone(),
-            _ => return None,
-        },
-    };
-    // Do not assign a same-named catalog table's shape to a local projection.
-    local.columns(&relation).is_none().then_some(relation)
 }
 
 /// Extracts a qualified column name from a COLUMN_REF node.
@@ -487,37 +478,26 @@ fn extract_table_name(node: &SyntaxNode) -> Option<String> {
 fn extract_table_ref_parts(node: &SyntaxNode) -> (Option<String>, Option<String>) {
     let mut name = String::new();
     let mut alias = None;
-    let mut saw_name = false;
-    let mut in_alias = false;
-
-    for element in node.children_with_tokens() {
-        if let Some(token) = element.as_token() {
-            match token.kind() {
-                SyntaxKind::IDENT | SyntaxKind::QUOTED_IDENT => {
-                    if in_alias {
-                        alias = Some(token.text().to_string());
-                        break;
-                    }
-                    saw_name = true;
-                    name.push_str(token.text());
+    // Only a dot joins two parts of a relation name. Ignore spacing around
+    // it and stop before a positional alias list such as d(id, doc).
+    for token in node
+        .children_with_tokens()
+        .filter_map(|elem| elem.into_token())
+    {
+        match token.kind() {
+            SyntaxKind::IDENT | SyntaxKind::QUOTED_IDENT => {
+                if !name.is_empty() && !name.ends_with('.') {
+                    alias = Some(token.text().to_owned());
+                    break;
                 }
-                SyntaxKind::DOT if !in_alias => {
-                    saw_name = true;
-                    name.push('.');
-                }
-                SyntaxKind::AS_KW if saw_name => {
-                    in_alias = true;
-                }
-                _ if token.kind().is_trivia() && saw_name => {
-                    in_alias = true;
-                }
-                _ => {}
+                name.push_str(token.text());
             }
+            SyntaxKind::DOT if !name.is_empty() => name.push('.'),
+            SyntaxKind::L_PAREN if !name.is_empty() => break,
+            _ => {}
         }
     }
-
-    let name = if name.is_empty() { None } else { Some(name) };
-    (name, alias)
+    ((!name.is_empty()).then_some(name), alias)
 }
 
 /// Detects ORDER BY context.
@@ -577,47 +557,47 @@ fn extract_qualifier_before_dot(token: &SyntaxToken) -> Option<String> {
 }
 
 fn resolve_table_qualifier(node: &SyntaxNode, table: &str) -> String {
-    if table.contains('.') {
-        return table.to_string();
-    }
+    nearest_statement_scope(node)
+        .and_then(|statement| {
+            let refs = scoped_table_refs(&statement);
+            bound_table(&statement, &refs, Some(table)).and_then(extract_table_name)
+        })
+        .unwrap_or_else(|| table.to_owned())
+}
 
-    let statement = nearest_statement_scope(node);
-
-    let Some(statement) = statement else {
-        return table.to_string();
-    };
-
-    // One lookup per completion. Quoted aliases preserve case, while bare
-    // identifiers follow PostgreSQL's case folding.
-    let matches = |name: &str| {
-        if name.starts_with('"') || table.starts_with('"') {
-            name == table
-        } else {
-            name.eq_ignore_ascii_case(table)
-        }
-    };
-    if let (Some(target), Some(alias)) = extract_statement_target_parts(&statement)
-        && matches(&alias)
-    {
-        return target;
-    }
-
-    for table_ref in scoped_table_refs(&statement) {
-        let (Some(relation), alias) = extract_table_ref_parts(&table_ref) else {
-            continue;
+/// Only an unambiguous relation in this statement can supply catalog metadata.
+fn bound_table<'a>(
+    statement: &SyntaxNode,
+    refs: &'a [SyntaxNode],
+    qualifier: Option<&str>,
+) -> Option<&'a SyntaxNode> {
+    let Some(qualifier) = qualifier else {
+        return match refs {
+            [only] => Some(only),
+            _ => None,
         };
-        // FROM clinical.patient exposes patient as the qualifier. Keep the
-        // schema so a different patient table cannot win by catalog order.
-        let qualifier = alias.as_deref().unwrap_or_else(|| {
-            relation
-                .rsplit_once('.')
-                .map_or(relation.as_str(), |(_, name)| name)
-        });
-        if matches(qualifier) {
-            return relation;
-        }
-    }
-    table.to_string()
+    };
+    let (_, target_alias) = extract_statement_target_parts(statement);
+    let mut matches = refs.iter().enumerate().filter_map(|(index, table)| {
+        let (name, alias) = extract_table_ref_parts(table);
+        let name = name?;
+        let target = if index == 0 {
+            target_alias.as_ref()
+        } else {
+            None
+        };
+        let matches = if let Some(alias) = alias.as_ref().or(target) {
+            projection::same_identifier(alias, qualifier)
+        } else {
+            projection::same_identifier(&name, qualifier)
+                || name
+                    .rsplit_once('.')
+                    .is_some_and(|(_, short)| projection::same_identifier(short, qualifier))
+        };
+        matches.then_some(table)
+    });
+    let table = matches.next()?;
+    matches.next().is_none().then_some(table)
 }
 
 fn nearest_statement_scope(node: &SyntaxNode) -> Option<SyntaxNode> {

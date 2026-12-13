@@ -132,7 +132,7 @@ projection, an explicit column list or a data-changing CTE's ``RETURNING``.
 
 Only visible relations supply unqualified columns. A non-recursive CTE can
 reference earlier siblings. The engine skips unnamed computed expressions
-and does not expand ``*`` in a local projection or infer its JSON shape.
+and does not expand ``*`` in a local projection.
 
 ## Complete JSONB fields from a host schema
 
@@ -156,6 +156,25 @@ Qualify the column in joins. Banshee infers a table for a bare JSONB column
 only when the current statement has a single relation. The alias and cursor
 handling described here requires a build from the current checkout.
 [See the tested Rust example](https://github.com/octofhir/banshee/blob/main/crates/banshee_completion/src/complete.rs).
+
+### JSONB through a local projection
+
+A direct column keeps its host-provided shape through a CTE, a derived
+table or a DML `RETURNING` list, including renames. Put the cursor after
+`fa` in this example.
+
+```sql
+WITH people AS (
+  SELECT p.resource AS doc FROM clinical.patient AS p
+)
+SELECT q.doc->'name'->0->>'fa' FROM people AS q;
+```
+
+Completion looks up `clinical.patient.resource`. The returned
+`CompletionData::JsonbPath` retains `resource` as its base column. The same
+lookup works for `q.doc @? '$.name[*].fa'`. The engine skips shape inference
+for ambiguous references, computed outputs, set operations and wildcard
+projections. It stops after 32 relation lookups, including the catalog table.
 
 ### JSONPath in operators and functions
 

@@ -5,7 +5,7 @@
 use banshee_syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken};
 use text_size::TextSize;
 
-use super::{extract_qualified_column, jsonb_table};
+use super::{extract_qualified_column, projection::jsonb_source};
 use crate::generators::{JsonbArgCompletion, get_jsonb_arg_completion};
 use crate::types::CompletionContext;
 
@@ -49,10 +49,7 @@ pub(super) fn detect(
         .filter(|base| base.kind() == K::COLUMN_REF)
         .and_then(|base| {
             let (qualifier, column) = extract_qualified_column(base);
-            Some(JsonPathColumn {
-                table: jsonb_table(expr, qualifier)?,
-                column,
-            })
+            jsonb_source(expr, qualifier.as_deref(), &column)
         });
     Some((CompletionContext::JsonPath { current_path }, column))
 }

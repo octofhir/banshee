@@ -265,3 +265,53 @@ fn local_projections_do_not_borrow_a_catalog_tables_json_shape() {
         "SELECT patient.resource @? '$.|' FROM (SELECT other AS resource FROM events) AS patient"
     ).is_empty());
 }
+
+#[test]
+fn direct_projections_keep_the_source_column_for_jsonb_and_jsonpath() {
+    for sql in [
+        "WITH q AS (SELECT p.resource AS doc FROM clinical.patient p) SELECT q.doc->'name'->0->>'fa|' FROM q",
+        "WITH q(body) AS (SELECT p.resource FROM clinical . patient p) SELECT d.doc @? '$.name[*].fa|' FROM q AS d(doc)",
+        "WITH q(id, doc) AS (SELECT 1, p.resource FROM clinical.patient p) SELECT doc #>> '{name,0,fa|}' FROM q",
+        "SELECT d.doc @? '$.name[*].fa|' FROM (SELECT (p.resource) AS doc FROM clinical.patient p) d",
+        "SELECT jsonb_path_query(d.doc, '$.name[*].fa|') FROM (SELECT resource FROM clinical.patient) AS d(doc)",
+        "WITH a AS (SELECT p.resource AS r FROM clinical.patient p JOIN clinical.observation o ON p.id = o.id), b AS (SELECT a.r AS body FROM a) SELECT t.body->'name'->0->>'fa|' FROM b t",
+        "WITH q AS (UPDATE clinical.patient AS p SET id = 'dummy' RETURNING p.resource AS doc) SELECT doc @? '$.name[*].fa|' FROM q",
+        r#"WITH "Patient" AS (SELECT p.resource AS "Doc" FROM clinical.patient p) SELECT q."Doc"->'name'->0->>'fa|' FROM "Patient" q"#,
+    ] {
+        assert_eq!(fields_at_cursor(sql), ["family"], "{sql}");
+    }
+}
+
+#[test]
+fn qualified_input_before_from_does_not_override_local_projections() {
+    assert_eq!(
+        fields_at_cursor("SELECT clinical.patient.resource->'ac|'"),
+        ["active"]
+    );
+    assert!(
+        fields_at_cursor("WITH patient AS (SELECT 1 AS resource) SELECT patient.resource->'|'")
+            .is_empty()
+    );
+    assert!(
+        fields_at_cursor("WITH q AS (SELECT patient.resource) SELECT resource->'|' FROM q")
+            .is_empty()
+    );
+}
+
+#[test]
+fn uncertain_projections_never_guess_a_catalog_shape() {
+    for sql in [
+        "WITH patient AS (SELECT upper(resource) AS resource FROM clinical.patient) SELECT resource->'|' FROM patient",
+        "WITH q AS (SELECT resource FROM clinical.patient) SELECT resource->'|' FROM q AS d(doc)",
+        "WITH patient AS (SELECT resource::text AS resource FROM clinical.patient) SELECT resource->'|' FROM patient",
+        "WITH patient AS (SELECT resource FROM clinical.patient UNION ALL SELECT resource FROM clinical.observation) SELECT resource @? '$.|' FROM patient",
+        "WITH patient AS (SELECT p.resource, o.resource FROM clinical.patient p JOIN clinical.observation o ON true) SELECT resource->'|' FROM patient",
+        "WITH patient AS (SELECT resource FROM clinical.patient p JOIN clinical.observation o ON true) SELECT resource->'|' FROM patient",
+        "WITH patient AS (SELECT p.*, p.resource FROM clinical.patient p) SELECT resource->'|' FROM patient",
+        "WITH RECURSIVE patient(resource) AS (SELECT resource FROM patient) SELECT resource->'|' FROM patient",
+        r#"WITH patient AS (SELECT resource AS "DOC" FROM clinical.patient) SELECT doc->'|' FROM patient"#,
+        "WITH patient AS (SELECT patient.resource FROM clinical.observation o) SELECT resource->'|' FROM patient",
+    ] {
+        assert!(fields_at_cursor(sql).is_empty(), "{sql}");
+    }
+}

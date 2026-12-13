@@ -741,20 +741,28 @@ mod tests {
             fixed_settings(config, Some(CachedSchemaProvider::new(snapshot))),
         );
         let uri: Uri = "sql-editor://local/test".parse()?;
-        let prefix = "SELECT '😀', e.payload @? '$.";
-        let sql = format!("{prefix}' FROM events AS e");
-        session.update_doc(uri.clone(), 1, LineIndex::new(sql))?;
-        let position = Position::new(0, prefix.encode_utf16().count() as u32);
-        let CompletionResponse::List(list) =
-            session.completions(session.doc(&uri).expect("analyzed document"), position)
-        else {
-            panic!("expected a limited completion list");
-        };
-        assert!(list.is_incomplete);
-        let field = &list.items[0];
-        assert_eq!(field.kind, Some(lsp_types::CompletionItemKind::PROPERTY));
-        assert_eq!(field.label, "event type");
-        assert_eq!(field.insert_text.as_deref(), Some("\"event type\""));
+        for (revision, prefix, table) in [
+            (1, "SELECT '😀', e.payload @? '$.", "events"),
+            (
+                2,
+                "WITH q AS (SELECT payload AS doc FROM events) SELECT '😀', e.doc @? '$.",
+                "q",
+            ),
+        ] {
+            let sql = format!("{prefix}' FROM {table} AS e");
+            session.update_doc(uri.clone(), revision, LineIndex::new(sql))?;
+            let position = Position::new(0, prefix.encode_utf16().count() as u32);
+            let CompletionResponse::List(list) =
+                session.completions(session.doc(&uri).expect("analyzed document"), position)
+            else {
+                panic!("expected a limited completion list");
+            };
+            assert!(list.is_incomplete);
+            let field = &list.items[0];
+            assert_eq!(field.kind, Some(lsp_types::CompletionItemKind::PROPERTY));
+            assert_eq!(field.label, "event type");
+            assert_eq!(field.insert_text.as_deref(), Some("\"event type\""));
+        }
         Ok(())
     }
 
