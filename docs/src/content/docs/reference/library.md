@@ -176,6 +176,22 @@ lookup works for `q.doc @? '$.name[*].fa'`. The engine skips shape inference
 for ambiguous references, computed outputs, set operations and wildcard
 projections. It stops after 32 relation lookups, including the catalog table.
 
+### Complete extraction function keys
+
+In `jsonb_extract_path` and `jsonb_extract_path_text`, each path segment
+is a separate SQL string. With the cursor after `fa`, this query suggests
+`family` using the same catalog shape as the operator form.
+
+```sql
+SELECT jsonb_extract_path_text(p.resource, 'name', '0', 'fa')
+FROM clinical.patient AS p;
+```
+
+Use the item's `insert_text` when present. It doubles apostrophes for SQL
+and leaves the surrounding quotes in place. Earlier keys must be ordinary
+string literals. Dynamic keys and computed source values do not establish
+a catalog path.
+
 ### JSONPath in operators and functions
 
 The same provider can complete a path inside an ordinary SQL string. In both

@@ -1,4 +1,4 @@
-//! Bind the JSONPath literal under the cursor to a direct SQL column.
+//! Bind a JSONPath or extraction-key literal to its source SQL column.
 //! Incomplete strings can be error siblings outside the statement, so resolve
 //! the relation from the operator or argument separator, never from raw SQL.
 
@@ -35,11 +35,12 @@ pub(super) fn detect(
     let separator = std::iter::successors(opening.prev_token(), |t| t.prev_token())
         .find(|t| !t.kind().is_trivia())?;
     let expr = separator.parent();
-    let base = match separator.kind() {
-        K::AT_QUESTION | K::AT_AT => expr.children().next(),
-        K::COMMA if is_path_argument(expr, separator) => expr.children().next(),
+    let argument = match separator.kind() {
+        K::AT_QUESTION | K::AT_AT => Argument::JsonPath,
+        K::COMMA => argument(expr, separator)?,
         _ => return None,
     };
+    let base = expr.children().next();
     let len = usize::from(offset - opening.text_range().start());
     let text = content.map(|node| node.text().to_string());
     let literal = text.as_deref().unwrap_or_else(|| token.text());
@@ -51,33 +52,81 @@ pub(super) fn detect(
             let (qualifier, column) = extract_qualified_column(base);
             jsonb_source(expr, qualifier.as_deref(), &column)
         });
-    Some((CompletionContext::JsonPath { current_path }, column))
+    match argument {
+        Argument::JsonPath => Some((CompletionContext::JsonPath { current_path }, column)),
+        Argument::Key(index) => {
+            let source = column?;
+            let mut path = preceding_keys(expr, separator, index - 1)?;
+            path.push(current_path);
+            Some((
+                CompletionContext::JsonbField {
+                    table: Some(source.table),
+                    column: source.column,
+                    path,
+                },
+                None,
+            ))
+        }
+    }
 }
 
-fn is_path_argument(call: &SyntaxNode, separator: &SyntaxToken) -> bool {
+// Only ordinary string constants before the cursor contribute path segments.
+// A nested expression can contain commas of its own.
+fn preceding_keys(call: &SyntaxNode, separator: &SyntaxToken, count: usize) -> Option<Vec<String>> {
+    let mut path = Vec::with_capacity(count + 1);
+    for arg in call.children().skip(1).take(count) {
+        if arg.kind() != K::LITERAL || arg.text_range().end() > separator.text_range().start() {
+            return None;
+        }
+        let mut tokens = arg
+            .children_with_tokens()
+            .filter_map(|elem| elem.into_token())
+            .filter(|token| !token.kind().is_trivia());
+        let key = tokens.next()?;
+        if key.kind() != K::STRING || tokens.next().is_some() {
+            return None;
+        }
+        let text = key.text().strip_prefix('\'')?.strip_suffix('\'')?;
+        path.push(text.replace("''", "'"));
+    }
+    (path.len() == count).then_some(path)
+}
+
+enum Argument {
+    JsonPath,
+    Key(usize),
+}
+
+fn argument(call: &SyntaxNode, separator: &SyntaxToken) -> Option<Argument> {
     if call.kind() != K::FUNC_CALL {
-        return false;
+        return None;
     }
     let mut tokens = call
         .children_with_tokens()
         .filter_map(|elem| elem.into_token())
         .filter(|token| !token.kind().is_trivia());
-    let Some(first) = tokens.next() else {
-        return false;
-    };
-    let name = if first.text().eq_ignore_ascii_case("pg_catalog")
-        && tokens.next().is_some_and(|t| t.kind() == K::DOT)
+    let first = tokens.next()?;
+    let name = if first.text().eq_ignore_ascii_case("pg_catalog") && tokens.next()?.kind() == K::DOT
     {
-        let Some(name) = tokens.next() else {
-            return false;
-        };
-        name
+        tokens.next()?
     } else {
         first
     };
-    matches!(
-        get_jsonb_arg_completion(name.text(), 1),
-        Some(JsonbArgCompletion::JsonPath)
-    ) && tokens.next().is_some_and(|t| t.kind() == K::L_PAREN)
-        && tokens.find(|t| t.kind() == K::COMMA) == Some(separator)
+    if tokens.next()?.kind() != K::L_PAREN {
+        return None;
+    }
+    let index = tokens
+        .filter(|token| token.kind() == K::COMMA)
+        .position(|comma| comma == separator)?
+        + 1;
+    match get_jsonb_arg_completion(name.text(), index)? {
+        JsonbArgCompletion::JsonPath => Some(Argument::JsonPath),
+        JsonbArgCompletion::PathKeys
+            if name.text().eq_ignore_ascii_case("jsonb_extract_path")
+                || name.text().eq_ignore_ascii_case("jsonb_extract_path_text") =>
+        {
+            Some(Argument::Key(index))
+        }
+        _ => None,
+    }
 }

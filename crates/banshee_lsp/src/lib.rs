@@ -713,7 +713,7 @@ mod tests {
     }
 
     #[test]
-    fn jsonpath_completion_prefers_snapshot_fields_to_generic_operations() -> anyhow::Result<()> {
+    fn json_completion_distinguishes_path_and_extraction_key_literals() -> anyhow::Result<()> {
         use banshee_schema::{JsonbFieldShape, JsonbShape, JsonbType};
         let mut snapshot = SchemaSnapshot::new("test", "public");
         snapshot.tables.push(TableEntry {
@@ -763,6 +763,24 @@ mod tests {
             assert_eq!(field.label, "event type");
             assert_eq!(field.insert_text.as_deref(), Some("\"event type\""));
         }
+        // Extraction keys use ordinary SQL string contents, even for
+        // field names that would need double quotes in JSONPath.
+        let prefix = "SELECT '😀', jsonb_extract_path_text(e.payload, 'ev";
+        let sql = format!("{prefix}') FROM events AS e");
+        session.update_doc(uri.clone(), 3, LineIndex::new(sql))?;
+        let pos = Position::new(0, prefix.encode_utf16().count() as u32);
+        let result = session.completions(session.doc(&uri).expect("updated document"), pos);
+        let items = match result {
+            CompletionResponse::List(list) => list.items,
+            CompletionResponse::Array(items) => items,
+        };
+        assert_eq!(items.len(), 1);
+        let field = &items[0];
+        assert_eq!(field.kind, Some(lsp_types::CompletionItemKind::PROPERTY));
+        assert_eq!(
+            field.insert_text.as_ref().unwrap_or(&field.label),
+            "event type"
+        );
         Ok(())
     }
 

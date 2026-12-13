@@ -315,3 +315,57 @@ fn uncertain_projections_never_guess_a_catalog_shape() {
         assert!(fields_at_cursor(sql).is_empty(), "{sql}");
     }
 }
+
+#[test]
+fn extract_path_completes_the_current_quoted_segment() {
+    for sql in [
+        "SELECT jsonb_extract_path(p.resource, 'name', '0', 'fa|') FROM clinical.patient p",
+        "SELECT jsonb_extract_path_text(p.resource, 'name', '-1', 'fa|x', 'later') FROM clinical.patient p",
+        "SELECT * FROM clinical.patient p WHERE pg_catalog.JSONB_EXTRACT_PATH_TEXT(p.resource, 'name', /* index */ '0', 'fa|",
+        "WITH q AS (SELECT resource AS doc FROM clinical.patient) SELECT jsonb_extract_path(doc, 'name', '1', 'fa|') FROM q",
+    ] {
+        assert_eq!(fields_at_cursor(sql), ["family"], "{sql}");
+    }
+    assert_eq!(
+        fields_at_cursor("SELECT jsonb_extract_path(resource, 'na|', '0') FROM clinical.patient"),
+        ["name"]
+    );
+}
+
+#[test]
+fn extract_path_rejects_dynamic_segments_and_non_builtin_calls() {
+    for sql in [
+        "SELECT custom.jsonb_extract_path(resource, '|') FROM clinical.patient",
+        "SELECT jsonb_extract_path(coalesce(resource, '{}'), '|') FROM clinical.patient",
+        "SELECT jsonb_extract_path(resource, some_key, '|') FROM clinical.patient",
+        "SELECT jsonb_extract_path(resource, lower('name'), '|') FROM clinical.patient",
+        "SELECT jsonb_extract_path(resource, 'name', 0, '|') FROM clinical.patient",
+        "SELECT jsonb_extract_path(resource, 'name', '0', 'fa'|) FROM clinical.patient",
+        "SELECT jsonb_extract_path(resource, '|') FROM clinical.patient p JOIN clinical.observation o ON true",
+        "SELECT jsonb_set(resource, '|', '{}') FROM clinical.patient",
+    ] {
+        assert!(fields_at_cursor(sql).is_empty(), "{sql}");
+    }
+}
+
+#[test]
+fn extract_path_decodes_and_encodes_sql_quotes_in_keys() {
+    use banshee_completion::CompletionData;
+    let child =
+        JsonbSchema::new().with_field(JsonbField::new("author's name", JsonbFieldType::String));
+    let shape = JsonbSchema::new()
+        .with_field(JsonbField::new("book's", JsonbFieldType::Object).with_nested(child));
+    let provider = MemorySchemaProvider::new().add_jsonb_schema(None, "books", "doc", shape);
+    let sql = "SELECT * FROM books WHERE jsonb_extract_path_text(doc, 'book''s', 'au";
+    let result = complete(
+        CompletionRequest::new(sql, (sql.len() as u32).into()).with_schema_provider(&provider),
+    );
+    assert_eq!(result.items.len(), 1, "{result:?}");
+    let item = &result.items[0];
+    assert_eq!(item.label, "author's name");
+    assert_eq!(item.insert_text.as_deref(), Some("author''s name"));
+    assert!(
+        matches!(&item.data, CompletionData::JsonbPath { base_column, path }
+        if base_column == "doc" && path == &["book's", "author's name"])
+    );
+}

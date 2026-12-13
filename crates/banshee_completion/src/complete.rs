@@ -558,7 +558,15 @@ fn generate_completions(
             // Only suggest operators at an operator position. Inside a quoted
             // key (e.g. `resource->'na|'`) the user is typing a key name, so
             // operators would be noise.
-            if !cursor_in_jsonb_key(request.source, request.offset.into()) {
+            if bindings.quoted_argument {
+                // The SQL string delimiters already exist. Escape the insertion
+                // while keeping the original key in its label and metadata.
+                for item in &mut items {
+                    if item.label.contains('\'') {
+                        item.insert_text = Some(item.label.replace('\'', "''"));
+                    }
+                }
+            } else if !cursor_in_jsonb_key(request.source, request.offset.into()) {
                 items.extend(crate::generators::jsonb::complete_jsonb_operators());
             }
 
@@ -625,9 +633,7 @@ fn generate_completions(
                         }
                     }
                     JsonbArgCompletion::PathKeys => {
-                        // Suggest field names as strings
-                        // For now, suggest common field names or get from schema
-                        // This would need the first argument's column info to look up JSONB schema
+                        // Unbound arguments have no catalog column to query.
                         items.extend(crate::generators::jsonb::complete_common_field_names(
                             prefix.as_deref(),
                         ));

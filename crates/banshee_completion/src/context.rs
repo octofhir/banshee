@@ -21,6 +21,7 @@ pub use projection::{CteInfo, collect_cte_info, find_cte_columns};
 #[derive(Default)]
 pub(crate) struct Bindings {
     pub jsonpath: Option<JsonPathColumn>,
+    pub quoted_argument: bool,
     pub relations: LocalRelations,
 }
 
@@ -45,6 +46,7 @@ pub(crate) fn detect_bound_context(
             context,
             Bindings {
                 jsonpath,
+                quoted_argument: true,
                 ..Bindings::default()
             },
         );
