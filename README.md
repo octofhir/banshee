@@ -126,7 +126,7 @@ Use the library without the command-line, formatter, completion or language-serv
 
 ```toml
 [dependencies]
-banshee = { version = "0.2.10", default-features = false }
+banshee = { version = "0.2.11", default-features = false }
 ```
 
 ```rust

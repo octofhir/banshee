@@ -125,7 +125,7 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
 name = "banshee"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "annotate-snippets",
  "anyhow",
@@ -153,7 +153,7 @@ dependencies = [
 
 [[package]]
 name = "banshee-embedded"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "banshee_completion",
  "banshee_format",
@@ -164,7 +164,7 @@ dependencies = [
 
 [[package]]
 name = "banshee_completion"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "banshee_parser",
  "banshee_syntax",
@@ -176,7 +176,7 @@ dependencies = [
 
 [[package]]
 name = "banshee_config"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "banshee_format",
  "banshee_hir",
@@ -192,7 +192,7 @@ dependencies = [
 
 [[package]]
 name = "banshee_format"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "banshee_lexer",
  "banshee_parser",
@@ -208,7 +208,7 @@ dependencies = [
 
 [[package]]
 name = "banshee_hir"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "banshee_parser",
  "banshee_syntax",
@@ -220,7 +220,7 @@ dependencies = [
 
 [[package]]
 name = "banshee_lexer"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "banshee_syntax",
  "insta",
@@ -229,7 +229,7 @@ dependencies = [
 
 [[package]]
 name = "banshee_lsp"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "anyhow",
  "banshee_completion",
@@ -248,7 +248,7 @@ dependencies = [
 
 [[package]]
 name = "banshee_parser"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "banshee_lexer",
  "banshee_syntax",
@@ -261,7 +261,7 @@ dependencies = [
 
 [[package]]
 name = "banshee_schema"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "banshee_completion",
  "banshee_hir",
@@ -272,7 +272,7 @@ dependencies = [
 
 [[package]]
 name = "banshee_syntax"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "cstree",
  "insta",
@@ -282,7 +282,7 @@ dependencies = [
 
 [[package]]
 name = "banshee_templater"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "banshee_lexer",
  "banshee_parser",

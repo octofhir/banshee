@@ -6,6 +6,18 @@ the latest stable Rust toolchain.
 
 ## Unreleased
 
+## 0.2.11 — 2026-12-13
+
+- Complete JSONB keys in extraction functions, JSONPath expressions, CTEs,
+  derived tables and RETURNING projections using the active query scope.
+- Expose ranked completion results with optional Serde support and share
+  indexed source coordinates across the CLI, LSP and embedded libraries.
+- Track transaction boundaries, lock timing and earlier DDL when checking
+  migrations. Reuse parsed statements and migration history in batch linting.
+- Include related source locations in diagnostics and fix policy in lint JSON.
+- Support offline sessions and virtual SQL paths for unsaved buffers.
+  Preserve control characters when streaming parse trees as JSON.
+
 ## 0.2.10 — 2026-11-18
 
 - Reject incomplete expressions in required clauses before formatting or
