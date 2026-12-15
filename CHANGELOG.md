@@ -6,6 +6,10 @@ the latest stable Rust toolchain.
 
 ## Unreleased
 
+- Parse PostgreSQL string functions with `POSITION(needle IN haystack)`,
+  `SUBSTRING(value FOR length [FROM start])` and comma-separated arguments
+  to `TRIM` and `OVERLAY`.
+
 - Accept quantified operators such as `name ILIKE ANY (patterns)`,
   `name NOT LIKE ALL (SELECT pattern FROM filters)` and `payload @> SOME (filters)`.
 

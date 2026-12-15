@@ -1030,27 +1030,38 @@ fn position_expr(p: &mut Parser<'_>) -> CompletedMarker {
     let m = p.start();
     p.bump(); // POSITION
     p.expect_recover(SyntaxKind::L_PAREN, PAREN_RECOVERY);
-    expr(p);
+    // Leave the separator IN for POSITION, even before a parenthesized haystack.
+    require_expr_bp(p, PREDICATE_BP + 1);
     p.expect(SyntaxKind::IN_KW);
-    expr(p);
+    required_expr(p);
     p.expect_recover(SyntaxKind::R_PAREN, PAREN_RECOVERY);
     m.complete(p, SyntaxKind::FUNC_CALL)
+}
+
+fn remaining_string_args(p: &mut Parser<'_>) {
+    while p.eat(SyntaxKind::COMMA) {
+        required_expr(p);
+    }
 }
 
 fn substring_expr(p: &mut Parser<'_>) -> CompletedMarker {
     let m = p.start();
     p.bump(); // SUBSTRING
     p.expect_recover(SyntaxKind::L_PAREN, PAREN_RECOVERY);
-    expr(p);
-    if p.eat(SyntaxKind::FROM_KW) {
-        expr(p);
-        if p.eat(SyntaxKind::FOR_KW) {
-            expr(p);
-        }
-    } else if p.eat(SyntaxKind::COMMA) {
-        expr(p);
-        if p.eat(SyntaxKind::COMMA) {
-            expr(p);
+    if !p.at(SyntaxKind::R_PAREN) {
+        required_expr(p);
+        if p.eat(SyntaxKind::FROM_KW) {
+            required_expr(p);
+            if p.eat(SyntaxKind::FOR_KW) {
+                required_expr(p);
+            }
+        } else if p.eat(SyntaxKind::FOR_KW) {
+            required_expr(p);
+            if p.eat(SyntaxKind::FROM_KW) {
+                required_expr(p);
+            }
+        } else {
+            remaining_string_args(p);
         }
     }
     p.expect_recover(SyntaxKind::R_PAREN, PAREN_RECOVERY);
@@ -1067,11 +1078,12 @@ fn trim_expr(p: &mut Parser<'_>) -> CompletedMarker {
         || p.eat(SyntaxKind::BOTH_KW);
     // Optional characters to trim
     if !p.at(SyntaxKind::FROM_KW) {
-        expr(p);
+        required_expr(p);
     }
     if p.eat(SyntaxKind::FROM_KW) {
-        expr(p);
+        required_expr(p);
     }
+    remaining_string_args(p);
     p.expect_recover(SyntaxKind::R_PAREN, PAREN_RECOVERY);
     m.complete(p, SyntaxKind::FUNC_CALL)
 }
@@ -1105,13 +1117,18 @@ fn overlay_expr(p: &mut Parser<'_>) -> CompletedMarker {
     let m = p.start();
     p.bump(); // OVERLAY
     p.expect_recover(SyntaxKind::L_PAREN, PAREN_RECOVERY);
-    expr(p);
-    p.expect(SyntaxKind::PLACING_KW);
-    expr(p);
-    p.expect(SyntaxKind::FROM_KW);
-    expr(p);
-    if p.eat(SyntaxKind::FOR_KW) {
-        expr(p);
+    if !p.at(SyntaxKind::R_PAREN) {
+        required_expr(p);
+        if p.eat(SyntaxKind::PLACING_KW) {
+            required_expr(p);
+            p.expect(SyntaxKind::FROM_KW);
+            required_expr(p);
+            if p.eat(SyntaxKind::FOR_KW) {
+                required_expr(p);
+            }
+        } else {
+            remaining_string_args(p);
+        }
     }
     p.expect_recover(SyntaxKind::R_PAREN, PAREN_RECOVERY);
     m.complete(p, SyntaxKind::FUNC_CALL)

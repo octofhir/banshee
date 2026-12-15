@@ -745,3 +745,47 @@ fn oracle_quantified_operators() {
         assert!(!banshee_parser::parse(&sql).errors().is_empty(), "{sql}");
     }
 }
+
+#[test]
+fn oracle_string_function_forms() {
+    let mut mismatches = Vec::new();
+    for call in [
+        "position('x' in name)",
+        "position(prefix || suffix in lower(name))",
+        "position('x' in (name || suffix))",
+        "substring()",
+        "overlay()",
+        "position((a in (1, 2))::text in name)",
+        "substring(name for 3)",
+        "substring(name for 1 + n from 2)",
+        "substring(name from 2 for 3)",
+        "substring(name, 2, 3)",
+        "trim(name, 'x')",
+        "trim(both 'x' from name)",
+        "overlay(name, 'x', 1, 2)",
+        "overlay(name placing 'x' from 1 for 2)",
+    ] {
+        let sql = format!("SELECT {call} FROM people");
+        assert!(pg_accepts(&sql), "{sql}");
+        let parsed = banshee_parser::parse(&sql);
+        assert_eq!(parsed.syntax().to_string(), sql);
+        if !parsed.errors().is_empty() {
+            mismatches.push(call);
+        }
+    }
+    assert!(mismatches.is_empty(), "{mismatches:?}");
+    for call in [
+        "position('x' in)",
+        "position(in name)",
+        "substring(name for)",
+        "substring(name for 3 from)",
+        "substring(name from 2 for)",
+        "trim(name,)",
+        "overlay(name, 'x',)",
+        "overlay(name placing 'x' from)",
+    ] {
+        let sql = format!("SELECT {call}");
+        assert!(!pg_accepts(&sql), "{sql}");
+        assert!(!banshee_parser::parse(&sql).errors().is_empty(), "{sql}");
+    }
+}

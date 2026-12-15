@@ -16,6 +16,9 @@ const STYLES: &[(&str, Formatter)] = &[
 ];
 
 const REGRESSIONS: &[&str] = &[
+    "select position(prefix || suffix in lower(name)) from people",
+    "select substring(name for 3), substring(name for n + 1 from 2) from people",
+    "select trim(name, 'x'), overlay(name, 'x', 1, 2) from people",
     "select document is document, normalized is not normalized from docs",
     "select s is not nfkc normalized as ok from docs where x is not document and active",
     "select * from t where name is nfd normalized and value is nfc normalized",
