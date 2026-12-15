@@ -380,19 +380,17 @@ pub(crate) fn format_cast_expr(node: &SyntaxNode, printer: &mut PgPrinter) {
 
 /// Formats a BETWEEN expression.
 pub(crate) fn format_between_expr(node: &SyntaxNode, printer: &mut PgPrinter) {
-    let children: Vec<_> = node.children().collect();
-    if children.len() >= 3 {
-        format_expression(children[0], printer);
-        printer.space();
-        printer.write_keyword("BETWEEN");
-        printer.space();
-        format_expression(children[1], printer);
-        printer.space();
-        printer.write_keyword("AND");
-        printer.space();
-        format_expression(children[2], printer);
-    } else {
-        format_children(node, printer);
+    // Print the original keywords, including NOT and an explicit bound order.
+    for element in node.children_with_tokens() {
+        match element {
+            cstree::util::NodeOrToken::Node(child) => format_expression(child, printer),
+            cstree::util::NodeOrToken::Token(token) if token.kind().is_keyword() => {
+                printer.space();
+                printer.write_keyword(token.text());
+                printer.space();
+            }
+            cstree::util::NodeOrToken::Token(token) => format_token(token, printer),
+        }
     }
 }
 

@@ -547,3 +547,38 @@ fn json_predicate_preserves_contextual_names_and_aliases() {
     assert!(!null.is_json() && null.is_null());
     assert!(tests.next().is_none());
 }
+
+#[test]
+fn oracle_between_modifiers() {
+    use banshee_syntax::ast::{AstNode, BetweenExpr};
+    for negation in ["", "NOT "] {
+        for mode in ["", "SYMMETRIC ", "ASYMMETRIC "] {
+            let sql = format!(
+                "SELECT * FROM t WHERE x {negation}BETWEEN {mode}hi + 1 AND lo - 2 AND active"
+            );
+            assert!(pg_accepts(&sql));
+            let parsed = banshee_parser::parse(&sql);
+            assert!(parsed.errors().is_empty(), "{sql}: {:?}", parsed.errors());
+            let between = parsed
+                .syntax()
+                .descendants()
+                .find_map(|n| BetweenExpr::cast(n.clone()))
+                .unwrap();
+            assert_eq!(between.is_symmetric(), mode == "SYMMETRIC ");
+            assert_eq!(between.is_negated(), !negation.is_empty());
+            assert_eq!(
+                between.syntax().to_string().trim(),
+                format!("x {negation}BETWEEN {mode}hi + 1 AND lo - 2")
+            );
+        }
+    }
+    for tail in [
+        "SYMMETRIC 2 AND",
+        "ASYMMETRIC AND 3",
+        "SYMMETRIC ASYMMETRIC 1 AND 2",
+    ] {
+        let sql = format!("SELECT * FROM t WHERE x BETWEEN {tail}");
+        assert!(!pg_accepts(&sql));
+        assert!(!banshee_parser::parse(&sql).errors().is_empty(), "{sql}");
+    }
+}

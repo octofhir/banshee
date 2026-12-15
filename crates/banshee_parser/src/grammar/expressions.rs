@@ -440,21 +440,17 @@ fn postfix(p: &mut Parser<'_>, mut lhs: CompletedMarker, min_bp: u8) -> Complete
                 m.complete(p, SyntaxKind::IN_EXPR)
             }
 
-            // BETWEEN expr AND expr
-            SyntaxKind::BETWEEN_KW => {
+            // [NOT] BETWEEN [ASYMMETRIC | SYMMETRIC] low AND high
+            _ if kind == SyntaxKind::BETWEEN_KW => {
                 let m = lhs.precede(p);
-                p.bump();
-                require_expr_bp(p, PREDICATE_BP + 1);
-                p.expect(SyntaxKind::AND_KW);
-                require_expr_bp(p, PREDICATE_BP + 1);
-                m.complete(p, SyntaxKind::BETWEEN_EXPR)
-            }
-
-            // NOT BETWEEN
-            SyntaxKind::NOT_KW if p.nth(1) == SyntaxKind::BETWEEN_KW => {
-                let m = lhs.precede(p);
-                p.bump(); // NOT
+                p.eat(SyntaxKind::NOT_KW);
                 p.bump(); // BETWEEN
+                if matches!(
+                    p.current(),
+                    SyntaxKind::SYMMETRIC_KW | SyntaxKind::ASYMMETRIC_KW
+                ) {
+                    p.bump();
+                }
                 require_expr_bp(p, PREDICATE_BP + 1);
                 p.expect(SyntaxKind::AND_KW);
                 require_expr_bp(p, PREDICATE_BP + 1);

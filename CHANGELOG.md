@@ -6,6 +6,9 @@ the latest stable Rust toolchain.
 
 ## Unreleased
 
+- Parse `BETWEEN SYMMETRIC` and `BETWEEN ASYMMETRIC`, expose
+  `BetweenExpr::is_symmetric()` and retain the original range modifiers in
+  both formatter styles.
 - Parse PostgreSQL SQL/JSON predicates such as `payload IS NOT JSON OBJECT
   WITH UNIQUE KEYS` and expose `IsExpr::is_json()` for embedded consumers.
 

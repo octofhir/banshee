@@ -849,6 +849,11 @@ impl BetweenExpr {
         support::nth_child(&self.0, 2)
     }
 
+    /// Returns true when either ordering of the bounds is accepted.
+    pub fn is_symmetric(&self) -> bool {
+        support::token(&self.0, SyntaxKind::SYMMETRIC_KW).is_some()
+    }
+
     /// Returns true if NOT BETWEEN.
     pub fn is_negated(&self) -> bool {
         support::token(&self.0, SyntaxKind::NOT_KW).is_some()

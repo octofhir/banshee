@@ -50,6 +50,10 @@ const REGRESSIONS: &[&str] = &[
     "select $тег$exact\n   content$тег$;",
     "select E'a\r\nb', 'c\r\nd';",
     "select a from t where x in (1, 2, 3)",
+    "select x from t where x not between 1 and 2",
+    "select x from t where x between symmetric 8 and 2 and active",
+    "select x from t where x not between asymmetric 1 and 3",
+    "select x from t where x not between symmetric hi+1 and lo-2",
     "select a from t where x = any(array[1, 2, 3])",
     "select * from unnest(array[1, 2]) with ordinality as x(v, n)",
 ];
