@@ -57,6 +57,7 @@ const CORPUS: &[&str] = &[
     "SELECT ARRAY[1, 2, 3]::int[] FROM t",
     // --- AT TIME ZONE / COLLATE ---
     "SELECT ts AT TIME ZONE 'UTC' FROM t",
+    "SELECT ts AT /* session */ LoCaL AS wall_time FROM t WHERE ts AT LOCAL > now()",
     "SELECT name COLLATE \"C\" FROM t ORDER BY name COLLATE \"C\"",
     // --- arrays / subscript / slice ---
     "SELECT arr[1], arr[1:3], arr[:2], arr[2:] FROM t",
@@ -324,6 +325,9 @@ fn oracle_agrees_on_required_clause_expressions() {
         "SELECT x IN ();",
         "SELECT x NOT IN ();",
         "SELECT x = ANY();",
+        "SELECT x AT LOCAL 'UTC';",
+        "SELECT x AT LOCAL AT TIME ZONE;",
+        "SELECT * FROM t WHERE x AT LOCAL AT;",
         "SELECT CASE WHEN THEN 1 END;",
         "UPDATE t SET a =;",
         "DELETE FROM t WHERE;",
@@ -339,6 +343,7 @@ fn oracle_agrees_on_required_clause_expressions() {
 
     for sql in [
         "SELECT FROM t WHERE x IN (1) ORDER BY x LIMIT ALL;",
+        "SELECT x AT LOCAL AT;",
         "SELECT 1 GROUP BY ();",
         "INSERT INTO t DEFAULT VALUES;",
         "UPDATE t SET a = DEFAULT WHERE CURRENT OF c;",
@@ -365,6 +370,18 @@ fn expressions_bind_with_postgres_precedence() {
         ("a + b NOT IN (1, 2)", IN_EXPR, BINARY_EXPR),
         ("a || b + c", BINARY_EXPR, COLUMN_REF),
         ("a AT TIME ZONE b || c", BINARY_EXPR, AT_TIME_ZONE_EXPR),
+        ("a AT LOCAL + b", BINARY_EXPR, AT_TIME_ZONE_EXPR),
+        ("a AT LOCAL IS NULL", IS_EXPR, AT_TIME_ZONE_EXPR),
+        (
+            "a AT LOCAL AT TIME ZONE b",
+            AT_TIME_ZONE_EXPR,
+            AT_TIME_ZONE_EXPR,
+        ),
+        (
+            "a AT TIME ZONE b AT LOCAL",
+            AT_TIME_ZONE_EXPR,
+            AT_TIME_ZONE_EXPR,
+        ),
         ("data @? '$.name'::jsonpath", BINARY_EXPR, COLUMN_REF),
     ] {
         let sql = format!("SELECT {expression}");

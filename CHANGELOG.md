@@ -6,6 +6,9 @@ the latest stable Rust toolchain.
 
 ## Unreleased
 
+- Parse `AT LOCAL` time zone conversions, including chains with `AT TIME ZONE`,
+  and preserve PostgreSQL precedence in all three formatter presets.
+
 - Recognize typed literals with integer precision, length and scale, including
   `timestamp(3) with time zone '2025-01-01 00:00+01'` and `numeric(10, 2) '12.35'`.
   This prevents spurious CTE diagnostics on timestamp literals.

@@ -567,6 +567,14 @@ fn postfix(p: &mut Parser<'_>, mut lhs: CompletedMarker, min_bp: u8) -> Complete
                 m.complete(p, SyntaxKind::LIKE_EXPR)
             }
 
+            // AT LOCAL has the same precedence as AT TIME ZONE, with no RHS.
+            SyntaxKind::AT_KW if p.nth(1) == SyntaxKind::LOCAL_KW => {
+                let m = lhs.precede(p);
+                p.bump(); // AT
+                p.bump(); // LOCAL
+                m.complete(p, SyntaxKind::AT_TIME_ZONE_EXPR)
+            }
+
             // expr AT TIME ZONE zone
             SyntaxKind::AT_KW
                 if p.nth(1) == SyntaxKind::TIME_KW && p.nth(2) == SyntaxKind::ZONE_KW =>

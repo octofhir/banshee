@@ -436,7 +436,7 @@ pub enum SyntaxKind {
     LEAST_EXPR,
     ANY_EXPR,          // expr op ANY (array/subquery)
     ALL_EXPR,          // expr op ALL (array/subquery)
-    AT_TIME_ZONE_EXPR, // expr AT TIME ZONE zone
+    AT_TIME_ZONE_EXPR, // expr AT TIME ZONE zone or expr AT LOCAL
     COLLATE_EXPR,      // expr COLLATE collation
     ARRAY_SLICE_EXPR,  // expr[lower:upper]
 

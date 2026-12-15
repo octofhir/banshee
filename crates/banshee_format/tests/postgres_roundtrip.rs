@@ -24,6 +24,7 @@ const REGRESSIONS: &[&str] = &[
     "select * from (select a from t order by a collate \"C\") s",
     "select timestamp(3) with time zone '2025-01-01 00:00+01', time(0) without time zone '01:20'",
     "select numeric(10, 2) '12.35', decimal(5, -2) '100', character varying(10) 'test'",
+    "select ts at local at from observations",
     "select ts at time zone 'UTC' from t",
     "select sum(a) over (order by b rows between unbounded preceding and current row exclude current row) from t",
     "with r as (select 1 a) select r.a from r",
@@ -150,6 +151,10 @@ fn postgres_operator_and_predicate_precedence_round_trips() {
         ("a+b not in (1,2)", "(a+b) not in (1,2)"),
         ("a||b+c", "a||(b+c)"),
         ("a at time zone b||c", "(a at time zone b)||c"),
+        ("a at local+b", "(a at local)+b"),
+        ("a at local is null", "(a at local) is null"),
+        ("a at local at time zone b", "(a at local) at time zone b"),
+        ("a at time zone b at local", "(a at time zone b) at local"),
         ("data@?'$.name'::jsonpath", "data@?('$.name'::jsonpath)"),
     ] {
         let sql = format!("select {expression} from t;");

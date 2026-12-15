@@ -277,7 +277,8 @@ fn select_item(p: &mut Parser<'_>, required: bool) {
         expect_ident(p, CLAUSE_RECOVERY);
     } else if at_ident(p) && !is_clause_keyword(p.current()) {
         p.bump();
-    } else if p.at(SyntaxKind::OPERATOR_KW) {
+    } else if matches!(p.current(), SyntaxKind::OPERATOR_KW | SyntaxKind::AT_KW) {
+        // Any AT LOCAL or AT TIME ZONE suffix has already been consumed by expr.
         p.bump_remap(SyntaxKind::IDENT);
     }
 
