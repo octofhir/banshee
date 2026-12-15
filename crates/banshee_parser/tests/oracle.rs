@@ -486,3 +486,64 @@ fn oracle_valid_fixtures_match_postgres() {
         mismatches.join("\n")
     );
 }
+
+#[test]
+fn oracle_json_predicates() {
+    for not in ["", "NOT "] {
+        for kind in ["", " VALUE", " ARRAY", " OBJECT", " SCALAR"] {
+            for keys in [
+                "",
+                " WITH UNIQUE",
+                " WITH UNIQUE KEYS",
+                " WITHOUT UNIQUE",
+                " WITHOUT UNIQUE KEYS",
+            ] {
+                let sql =
+                    format!("SELECT * FROM docs WHERE payload IS {not}JSON{kind}{keys} AND active");
+                assert!(pg_accepts(&sql), "PostgreSQL rejected {sql}");
+                let parsed = banshee_parser::parse(&sql);
+                assert!(parsed.errors().is_empty(), "{sql}: {:?}", parsed.errors());
+            }
+        }
+    }
+
+    for tail in [
+        "WITH",
+        "WITHOUT KEYS",
+        "ARRAY OBJECT",
+        "UNIQUE KEYS",
+        "WITH UNIQUE KEY",
+        "WITH UNIQUE KEYS WITHOUT UNIQUE",
+    ] {
+        let sql = format!("SELECT * FROM docs WHERE payload IS JSON {tail}");
+        assert!(!pg_accepts(&sql), "PostgreSQL accepted {sql}");
+        assert!(
+            !banshee_parser::parse(&sql).errors().is_empty(),
+            "Banshee accepted {sql}"
+        );
+    }
+}
+
+#[test]
+fn json_predicate_preserves_contextual_names_and_aliases() {
+    use banshee_syntax::ast::{AstNode, IsExpr};
+
+    let sql = "SELECT object IS NOT jSoN /* kind */ ObJeCt WITH UNIQUE KeYs AS valid, scalar IS NULL, value, keys FROM docs";
+    assert!(pg_accepts(sql));
+    let parsed = banshee_parser::parse(sql);
+    assert!(parsed.errors().is_empty(), "{:?}", parsed.errors());
+    let root = parsed.syntax();
+    assert_eq!(root.to_string(), sql);
+    let mut tests = root
+        .descendants()
+        .filter_map(|node| IsExpr::cast(node.clone()));
+    let json = tests.next().unwrap();
+    assert!(json.is_json() && json.is_negated());
+    assert_eq!(
+        json.syntax().to_string().trim(),
+        "object IS NOT jSoN /* kind */ ObJeCt WITH UNIQUE KeYs"
+    );
+    let null = tests.next().unwrap();
+    assert!(!null.is_json() && null.is_null());
+    assert!(tests.next().is_none());
+}

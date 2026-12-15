@@ -977,6 +977,11 @@ impl IsExpr {
         support::token(&self.0, SyntaxKind::NOT_KW).is_some()
     }
 
+    /// Returns true for an IS JSON predicate, including IS NOT JSON.
+    pub fn is_json(&self) -> bool {
+        support::token(&self.0, SyntaxKind::JSON_KW).is_some()
+    }
+
     /// Returns true if IS NULL.
     pub fn is_null(&self) -> bool {
         support::token(&self.0, SyntaxKind::NULL_KW).is_some()

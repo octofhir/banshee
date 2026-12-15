@@ -6,6 +6,9 @@ the latest stable Rust toolchain.
 
 ## Unreleased
 
+- Parse PostgreSQL SQL/JSON predicates such as `payload IS NOT JSON OBJECT
+  WITH UNIQUE KEYS` and expose `IsExpr::is_json()` for embedded consumers.
+
 ## 0.2.11 — 2026-12-13
 
 - Complete JSONB keys in extraction functions, JSONPath expressions, CTEs,

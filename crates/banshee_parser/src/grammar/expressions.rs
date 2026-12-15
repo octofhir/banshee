@@ -1,7 +1,7 @@
 use crate::parser::{CompletedMarker, ParseContext, Parser};
 use banshee_syntax::SyntaxKind;
 
-use super::select::{at_ident, at_query_start, expect_ident, order_by_item};
+use super::select::{at_ident, at_ident_text, at_query_start, expect_ident, order_by_item};
 use super::{CASE_RECOVERY, EXPR_LIST_RECOVERY, PAREN_RECOVERY, SUBQUERY_RECOVERY};
 
 pub fn expr(p: &mut Parser<'_>) -> Option<CompletedMarker> {
@@ -392,7 +392,8 @@ fn postfix(p: &mut Parser<'_>, mut lhs: CompletedMarker, min_bp: u8) -> Complete
                         p.expect(SyntaxKind::FROM_KW);
                         require_expr_bp(p, IS_BP + 1);
                     }
-                    _ => p.error("expected NULL, TRUE, FALSE, UNKNOWN, or DISTINCT after IS"),
+                    SyntaxKind::JSON_KW => json_predicate(p),
+                    _ => p.error("expected NULL, TRUE, FALSE, UNKNOWN, DISTINCT, or JSON after IS"),
                 }
                 m.complete(p, SyntaxKind::IS_EXPR)
             }
@@ -1221,4 +1222,22 @@ fn infix_binding_power(op: SyntaxKind) -> Option<(u8, u8)> {
         _ => return None,
     };
     Some((left, left + 1))
+}
+
+// Keep VALUE, OBJECT, SCALAR and KEYS contextual so they remain valid names elsewhere.
+fn json_predicate(p: &mut Parser<'_>) {
+    p.bump(); // JSON
+    if p.at(SyntaxKind::ARRAY_KW)
+        || at_ident_text(p, "value")
+        || at_ident_text(p, "object")
+        || at_ident_text(p, "scalar")
+    {
+        p.bump();
+    }
+    if p.eat(SyntaxKind::WITH_KW) || p.eat(SyntaxKind::WITHOUT_KW) {
+        p.expect(SyntaxKind::UNIQUE_KW);
+        if at_ident_text(p, "keys") {
+            p.bump();
+        }
+    }
 }
