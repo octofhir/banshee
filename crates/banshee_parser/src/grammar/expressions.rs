@@ -269,19 +269,70 @@ fn starts_typed_literal(p: &Parser<'_>) -> bool {
     if !names_a_type {
         return false;
     }
-    match (first, p.nth(1)) {
-        (_, SyntaxKind::STRING) => true,
-        (SyntaxKind::DOUBLE_KW, SyntaxKind::PRECISION_KW)
-        | (
+    let mut next = match (first, p.nth(1)) {
+        (_, SyntaxKind::STRING) => return true,
+        (SyntaxKind::DOUBLE_KW, SyntaxKind::PRECISION_KW) => return p.nth(2) == SyntaxKind::STRING,
+        (
             SyntaxKind::CHARACTER_KW | SyntaxKind::CHAR_KW | SyntaxKind::BIT_KW,
             SyntaxKind::VARYING_KW,
-        ) => p.nth(2) == SyntaxKind::STRING,
+        ) => 2,
+        (_, SyntaxKind::L_PAREN) => 1,
         (
             SyntaxKind::TIME_KW | SyntaxKind::TIMESTAMP_KW,
             SyntaxKind::WITH_KW | SyntaxKind::WITHOUT_KW,
-        ) => p.nth(4) == SyntaxKind::STRING,
-        _ => false,
+        ) => 1,
+        _ => return false,
+    };
+
+    // Bounded lookahead keeps function calls on the ordinary expression path.
+    if p.nth(next) == SyntaxKind::L_PAREN {
+        if !matches!(
+            first,
+            SyntaxKind::TIME_KW
+                | SyntaxKind::TIMESTAMP_KW
+                | SyntaxKind::TIMESTAMPTZ_KW
+                | SyntaxKind::INTERVAL_KW
+                | SyntaxKind::DECIMAL_KW
+                | SyntaxKind::NUMERIC_KW
+                | SyntaxKind::FLOAT_KW
+                | SyntaxKind::CHARACTER_KW
+                | SyntaxKind::CHAR_KW
+                | SyntaxKind::VARCHAR_KW
+                | SyntaxKind::BIT_KW
+                | SyntaxKind::IDENT
+        ) || p.nth(next + 1) != SyntaxKind::INTEGER
+        {
+            return false;
+        }
+        next += 2;
+        if matches!(
+            first,
+            SyntaxKind::NUMERIC_KW | SyntaxKind::DECIMAL_KW | SyntaxKind::IDENT
+        ) && p.nth(next) == SyntaxKind::COMMA
+        {
+            next += 1;
+            if matches!(p.nth(next), SyntaxKind::PLUS | SyntaxKind::MINUS) {
+                next += 1;
+            }
+            if p.nth(next) != SyntaxKind::INTEGER {
+                return false;
+            }
+            next += 1;
+        }
+        if p.nth(next) != SyntaxKind::R_PAREN {
+            return false;
+        }
+        next += 1;
     }
+    if matches!(first, SyntaxKind::TIME_KW | SyntaxKind::TIMESTAMP_KW)
+        && matches!(p.nth(next), SyntaxKind::WITH_KW | SyntaxKind::WITHOUT_KW)
+    {
+        if p.nth(next + 1) != SyntaxKind::TIME_KW || p.nth(next + 2) != SyntaxKind::ZONE_KW {
+            return false;
+        }
+        next += 3;
+    }
+    p.nth(next) == SyntaxKind::STRING
 }
 
 /// `type 'string'` as a cast of the string to the type; an interval may

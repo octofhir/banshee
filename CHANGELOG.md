@@ -6,6 +6,10 @@ the latest stable Rust toolchain.
 
 ## Unreleased
 
+- Recognize typed literals with integer precision, length and scale, including
+  `timestamp(3) with time zone '2025-01-01 00:00+01'` and `numeric(10, 2) '12.35'`.
+  This prevents spurious CTE diagnostics on timestamp literals.
+
 - Parse PostgreSQL `IS [NOT] DOCUMENT` and `IS [NOT] NORMALIZED`, including
   the optional NFC, NFD, NFKC and NFKD forms. Embedded consumers can detect
   these predicates with `IsExpr::is_document()` and `IsExpr::is_normalized()`.

@@ -628,3 +628,59 @@ fn oracle_normalization_and_document_tests() {
         assert!(!banshee_parser::parse(&sql).errors().is_empty(), "{sql}");
     }
 }
+
+#[test]
+fn oracle_typed_literals_with_modifiers() {
+    use banshee_syntax::SyntaxKind;
+    for literal in [
+        "timestamp(3) with time zone '2025-01-01 00:00+01'",
+        "time(0) without time zone '01:20'",
+        "timestamp(6) '2025-01-01'",
+        "interval(2) '1.23 seconds'",
+        "numeric(10, 2) '12.35'",
+        "decimal(5, -2) '100'",
+        "varchar(8) 'example'",
+        "character varying(10) 'test'",
+        "bit varying(4) '1010'",
+        "float(24) '0.5'",
+        "timestamptz(3) '2025-01-01 00:00+01'",
+    ] {
+        let sql = format!("SELECT {literal} AS sample FROM t");
+        assert!(pg_accepts(&sql), "{sql}");
+        let parsed = banshee_parser::parse(&sql);
+        assert!(parsed.errors().is_empty(), "{sql}: {:?}", parsed.errors());
+        let root = parsed.syntax();
+        assert_eq!(root.to_string(), sql);
+        let cast = root
+            .descendants()
+            .find(|node| node.kind() == SyntaxKind::CAST_EXPR)
+            .unwrap();
+        assert_eq!(cast.to_string().trim(), literal);
+    }
+}
+
+#[test]
+fn typed_literal_lookahead_preserves_function_calls_and_rejects_bad_modifiers() {
+    use banshee_syntax::SyntaxKind;
+    let sql = "SELECT f(3), f(2, -1), f(1) + 1 FROM t";
+    assert!(pg_accepts(sql));
+    let parsed = banshee_parser::parse(sql);
+    assert!(parsed.errors().is_empty());
+    assert_eq!(
+        parsed
+            .syntax()
+            .descendants()
+            .filter(|node| node.kind() == SyntaxKind::FUNC_CALL)
+            .count(),
+        3
+    );
+    for sql in [
+        "SELECT timestamp(3, 2) '2024-01-01'",
+        "SELECT numeric(8,) '12'",
+        "SELECT time(3) without zone '01:20'",
+        "SELECT varchar(2, 3) 'a'",
+    ] {
+        assert!(!pg_accepts(sql), "{sql}");
+        assert!(!banshee_parser::parse(sql).errors().is_empty(), "{sql}");
+    }
+}

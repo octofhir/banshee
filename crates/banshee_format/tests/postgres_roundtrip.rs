@@ -22,6 +22,8 @@ const REGRESSIONS: &[&str] = &[
     "select a from orders o where o.id in (select order_id from lines l)",
     "select a from t order by a nulls last",
     "select * from (select a from t order by a collate \"C\") s",
+    "select timestamp(3) with time zone '2025-01-01 00:00+01', time(0) without time zone '01:20'",
+    "select numeric(10, 2) '12.35', decimal(5, -2) '100', character varying(10) 'test'",
     "select ts at time zone 'UTC' from t",
     "select sum(a) over (order by b rows between unbounded preceding and current row exclude current row) from t",
     "with r as (select 1 a) select r.a from r",
