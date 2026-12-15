@@ -987,6 +987,18 @@ impl IsExpr {
         support::token(&self.0, SyntaxKind::JSON_KW).is_some()
     }
 
+    /// Returns true for IS [NOT] DOCUMENT, the XML document predicate.
+    pub fn is_document(&self) -> bool {
+        support::tokens(self.syntax(), SyntaxKind::IDENT)
+            .any(|t| t.text().eq_ignore_ascii_case("document"))
+    }
+
+    /// Returns true for IS [NOT] [NFC | NFD | NFKC | NFKD] NORMALIZED.
+    pub fn is_normalized(&self) -> bool {
+        support::tokens(self.syntax(), SyntaxKind::IDENT)
+            .any(|t| t.text().eq_ignore_ascii_case("normalized"))
+    }
+
     /// Returns true if IS NULL.
     pub fn is_null(&self) -> bool {
         support::token(&self.0, SyntaxKind::NULL_KW).is_some()

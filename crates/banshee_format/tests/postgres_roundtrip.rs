@@ -16,6 +16,9 @@ const STYLES: &[(&str, Formatter)] = &[
 ];
 
 const REGRESSIONS: &[&str] = &[
+    "select document is document, normalized is not normalized from docs",
+    "select s is not nfkc normalized as ok from docs where x is not document and active",
+    "select * from t where name is nfd normalized and value is nfc normalized",
     "select a from orders o where o.id in (select order_id from lines l)",
     "select a from t order by a nulls last",
     "select * from (select a from t order by a collate \"C\") s",

@@ -393,7 +393,16 @@ fn postfix(p: &mut Parser<'_>, mut lhs: CompletedMarker, min_bp: u8) -> Complete
                         require_expr_bp(p, IS_BP + 1);
                     }
                     SyntaxKind::JSON_KW => json_predicate(p),
-                    _ => p.error("expected NULL, TRUE, FALSE, UNKNOWN, DISTINCT, or JSON after IS"),
+                    _ if at_ident_text(p, "document") || at_ident_text(p, "normalized") => p.bump(),
+                    _ if ["nfc", "nfd", "nfkc", "nfkd"].iter().any(|form| at_ident_text(p, form)) => {
+                        p.bump();
+                        if at_ident_text(p, "normalized") {
+                            p.bump();
+                        } else {
+                            p.error("expected NORMALIZED after Unicode normalization form");
+                        }
+                    }
+                    _ => p.error("expected NULL, TRUE, FALSE, UNKNOWN, DISTINCT, JSON, DOCUMENT, or [form] NORMALIZED after IS"),
                 }
                 m.complete(p, SyntaxKind::IS_EXPR)
             }

@@ -582,3 +582,49 @@ fn oracle_between_modifiers() {
         assert!(!banshee_parser::parse(&sql).errors().is_empty(), "{sql}");
     }
 }
+
+#[test]
+fn oracle_normalization_and_document_tests() {
+    use banshee_syntax::ast::{AstNode, IsExpr};
+    for negation in ["", "NOT "] {
+        for predicate in [
+            "NORMALIZED",
+            "NFC NORMALIZED",
+            "nFd /* form */ NoRmAlIzEd",
+            "NFKC NORMALIZED",
+            "NFKD NORMALIZED",
+            "DOCUMENT",
+        ] {
+            let test = format!("document IS {negation}{predicate}");
+            let sql =
+                format!("SELECT {test} AS ok, nfc, normalized FROM docs WHERE {test} AND active");
+            assert!(pg_accepts(&sql), "{sql}");
+            let parsed = banshee_parser::parse(&sql);
+            assert!(parsed.errors().is_empty(), "{sql}: {:?}", parsed.errors());
+            let root = parsed.syntax();
+            assert_eq!(root.to_string(), sql);
+            let tests = root
+                .descendants()
+                .filter_map(|node| IsExpr::cast(node.clone()))
+                .collect::<Vec<_>>();
+            assert_eq!(tests.len(), 2);
+            for node in tests {
+                assert_eq!(node.is_negated(), !negation.is_empty());
+                assert_eq!(node.is_document(), predicate == "DOCUMENT");
+                assert_eq!(node.is_normalized(), predicate != "DOCUMENT");
+                assert_eq!(node.syntax().to_string().trim(), test);
+            }
+        }
+    }
+    for tail in [
+        "NFC",
+        "NOT NFKD",
+        "NFD DOCUMENT",
+        "NFCX NORMALIZED",
+        "\"NFC\" NORMALIZED",
+    ] {
+        let sql = format!("SELECT * FROM docs WHERE document IS {tail}");
+        assert!(!pg_accepts(&sql), "{sql}");
+        assert!(!banshee_parser::parse(&sql).errors().is_empty(), "{sql}");
+    }
+}

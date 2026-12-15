@@ -6,6 +6,10 @@ the latest stable Rust toolchain.
 
 ## Unreleased
 
+- Parse PostgreSQL `IS [NOT] DOCUMENT` and `IS [NOT] NORMALIZED`, including
+  the optional NFC, NFD, NFKC and NFKD forms. Embedded consumers can detect
+  these predicates with `IsExpr::is_document()` and `IsExpr::is_normalized()`.
+
 - Parse `BETWEEN SYMMETRIC` and `BETWEEN ASYMMETRIC`, expose
   `BetweenExpr::is_symmetric()` and retain the original range modifiers in
   both formatter styles.
