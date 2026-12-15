@@ -61,6 +61,10 @@ const REGRESSIONS: &[&str] = &[
     "select x from t where x not between asymmetric 1 and 3",
     "select x from t where x not between symmetric hi+1 and lo-2",
     "select a from t where x = any(array[1, 2, 3])",
+    "select * from t where name not ilike all(array['admin%', 'test%']) and active",
+    "select * from t where name like any(select pattern from patterns)",
+    "select * from t where name ~ some(array['foo', 'bar'])",
+    "select * from docs where payload @> any(filters)",
     "select * from unnest(array[1, 2]) with ordinality as x(v, n)",
 ];
 

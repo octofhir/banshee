@@ -701,3 +701,47 @@ fn typed_literal_lookahead_preserves_function_calls_and_rejects_bad_modifiers() 
         assert!(!banshee_parser::parse(sql).errors().is_empty(), "{sql}");
     }
 }
+
+#[test]
+fn oracle_quantified_operators() {
+    use banshee_syntax::SyntaxKind::{ALL_EXPR, ANY_EXPR};
+    for op in [
+        "LIKE",
+        "ILIKE",
+        "NOT LIKE",
+        "NOT ILIKE",
+        "~",
+        "!~*",
+        "@>",
+        "OPERATOR(pg_catalog.~)",
+        "+",
+        "||",
+        "=",
+    ] {
+        for (quantifier, kind) in [("ANY", ANY_EXPR), ("SOME", ANY_EXPR), ("ALL", ALL_EXPR)] {
+            for rhs in ["ARRAY['foo', 'bar']", "SELECT pattern FROM patterns"] {
+                let expr = format!("value {op} {quantifier} ({rhs})");
+                let sql = format!("SELECT * FROM docs WHERE {expr} AND active");
+                assert!(pg_accepts(&sql), "{sql}");
+                let parsed = banshee_parser::parse(&sql);
+                assert!(parsed.errors().is_empty(), "{sql}: {:?}", parsed.errors());
+                let root = parsed.syntax();
+                assert_eq!(root.to_string(), sql);
+                let test = root.descendants().find(|node| node.kind() == kind).unwrap();
+                assert_eq!(test.to_string().trim(), expr);
+            }
+        }
+    }
+    for tail in [
+        "LIKE ANY ()",
+        "NOT ILIKE ALL",
+        "LIKE ANY (patterns) ESCAPE '!'",
+        "SIMILAR TO ANY (patterns)",
+        "AND ANY (flags)",
+        "~ SOME ()",
+    ] {
+        let sql = format!("SELECT * FROM docs WHERE value {tail}");
+        assert!(!pg_accepts(&sql), "{sql}");
+        assert!(!banshee_parser::parse(&sql).errors().is_empty(), "{sql}");
+    }
+}

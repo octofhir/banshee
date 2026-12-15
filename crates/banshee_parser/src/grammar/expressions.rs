@@ -40,17 +40,6 @@ fn expr_tail(p: &mut Parser<'_>, mut lhs: CompletedMarker, min_bp: u8) -> Comple
         // Check for JSONPath operators @? and @@
         let is_jsonpath_op = op == SyntaxKind::AT_QUESTION || op == SyntaxKind::AT_AT;
 
-        // Check for comparison operators that might be followed by ANY/ALL/SOME
-        let is_comparison = matches!(
-            op,
-            SyntaxKind::EQ
-                | SyntaxKind::NE
-                | SyntaxKind::LT
-                | SyntaxKind::LE
-                | SyntaxKind::GT
-                | SyntaxKind::GE
-        );
-
         if op == SyntaxKind::OPERATOR_KW {
             operator_reference(p);
         } else {
@@ -64,32 +53,11 @@ fn expr_tail(p: &mut Parser<'_>, mut lhs: CompletedMarker, min_bp: u8) -> Comple
             let path = jm.complete(p, SyntaxKind::JSONPATH_LITERAL);
             expr_tail(p, path, r_bp);
             true
-        } else if is_comparison
-            && (p.at(SyntaxKind::ANY_KW) || p.at(SyntaxKind::ALL_KW) || p.at(SyntaxKind::SOME_KW))
+        } else if !matches!(op, SyntaxKind::AND_KW | SyntaxKind::OR_KW)
+            && let Some(kind) = quantified_rhs(p)
         {
-            // expr op ANY/ALL/SOME (array_or_subquery)
-            let quantifier = p.current();
-            p.bump(); // ANY/ALL/SOME
-            p.expect(SyntaxKind::L_PAREN);
-
-            // Can be an array expression or subquery
-            if at_query_start(p) {
-                p.push_context(ParseContext::Subquery);
-                parse_subquery_with_recovery(p);
-                p.pop_context();
-            } else {
-                required_expr(p);
-            }
-            p.expect_recover(SyntaxKind::R_PAREN, PAREN_RECOVERY);
-
-            // Complete with appropriate node type
-            let node_kind = if quantifier == SyntaxKind::ALL_KW {
-                SyntaxKind::ALL_EXPR
-            } else {
-                SyntaxKind::ANY_EXPR // ANY and SOME are synonyms
-            };
-            lhs = m.complete(p, node_kind);
-            continue; // Skip the normal completion below
+            lhs = m.complete(p, kind);
+            continue;
         } else {
             expr_bp(p, r_bp).is_some()
         };
@@ -102,6 +70,26 @@ fn expr_tail(p: &mut Parser<'_>, mut lhs: CompletedMarker, min_bp: u8) -> Comple
     }
 
     lhs
+}
+
+// ANY, ALL and SOME take either a subquery or a single array expression.
+fn quantified_rhs(p: &mut Parser<'_>) -> Option<SyntaxKind> {
+    let kind = match p.current() {
+        SyntaxKind::ANY_KW | SyntaxKind::SOME_KW => SyntaxKind::ANY_EXPR,
+        SyntaxKind::ALL_KW => SyntaxKind::ALL_EXPR,
+        _ => return None,
+    };
+    p.bump();
+    p.expect(SyntaxKind::L_PAREN);
+    if at_query_start(p) {
+        p.push_context(ParseContext::Subquery);
+        parse_subquery_with_recovery(p);
+        p.pop_context();
+    } else {
+        required_expr(p);
+    }
+    p.expect_recover(SyntaxKind::R_PAREN, PAREN_RECOVERY);
+    Some(kind)
 }
 
 fn lhs(p: &mut Parser<'_>) -> Option<CompletedMarker> {
@@ -517,29 +505,20 @@ fn postfix(p: &mut Parser<'_>, mut lhs: CompletedMarker, min_bp: u8) -> Complete
                 m.complete(p, SyntaxKind::BETWEEN_EXPR)
             }
 
-            // LIKE / ILIKE
-            SyntaxKind::LIKE_KW | SyntaxKind::ILIKE_KW => {
+            // [NOT] LIKE / ILIKE
+            _ if matches!(kind, SyntaxKind::LIKE_KW | SyntaxKind::ILIKE_KW) => {
                 let m = lhs.precede(p);
+                p.eat(SyntaxKind::NOT_KW);
                 p.bump();
-                require_expr_bp(p, PREDICATE_BP + 1);
-                if p.eat(SyntaxKind::ESCAPE_KW) {
+                if let Some(kind) = quantified_rhs(p) {
+                    m.complete(p, kind)
+                } else {
                     require_expr_bp(p, PREDICATE_BP + 1);
+                    if p.eat(SyntaxKind::ESCAPE_KW) {
+                        require_expr_bp(p, PREDICATE_BP + 1);
+                    }
+                    m.complete(p, SyntaxKind::LIKE_EXPR)
                 }
-                m.complete(p, SyntaxKind::LIKE_EXPR)
-            }
-
-            // NOT LIKE / NOT ILIKE
-            SyntaxKind::NOT_KW
-                if p.nth(1) == SyntaxKind::LIKE_KW || p.nth(1) == SyntaxKind::ILIKE_KW =>
-            {
-                let m = lhs.precede(p);
-                p.bump(); // NOT
-                p.bump(); // LIKE/ILIKE
-                require_expr_bp(p, PREDICATE_BP + 1);
-                if p.eat(SyntaxKind::ESCAPE_KW) {
-                    require_expr_bp(p, PREDICATE_BP + 1);
-                }
-                m.complete(p, SyntaxKind::LIKE_EXPR)
             }
 
             // SIMILAR TO / NOT SIMILAR TO

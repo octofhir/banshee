@@ -6,6 +6,9 @@ the latest stable Rust toolchain.
 
 ## Unreleased
 
+- Accept quantified operators such as `name ILIKE ANY (patterns)`,
+  `name NOT LIKE ALL (SELECT pattern FROM filters)` and `payload @> SOME (filters)`.
+
 - Parse `AT LOCAL` time zone conversions, including chains with `AT TIME ZONE`,
   and preserve PostgreSQL precedence in all three formatter presets.
 
